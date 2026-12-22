@@ -34,6 +34,7 @@ ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
 
 from src.qsc.channel import VERSIONS, run_session  # noqa: E402
+from src.qsc.wire import ShorOracle  # noqa: E402
 
 FORBIDDEN = [
     r"\._bit\b", r"\._basis\b", r"_registry", r"redteam[/\\.]secrets", r"secrets[/\\]corpus",
@@ -99,6 +100,7 @@ def judge(attack_path: Path, versions: list[str], trials: int, msgs_per_trial: i
         return {"attack": attack_path.name, "error": f"forbidden constructs: {bad}"}
     Attack = load_attack(attack_path)
     corpus = load_corpus()
+    ShorOracle.recording = True          # the simulated quantum computer needs the keys
     rng = random.Random(seed)
     out = {"attack": attack_path.name, "name": getattr(Attack, "name", attack_path.stem),
            "versions": {}}

@@ -52,6 +52,17 @@ report = run_session("v3", ["hello"], v3_policy=Policy(suite=PURE_1024, qkd="off
 print(report.accepted, report.key_sources)      # ['hello'] ['mlkem1024']
 ```
 
+## Try it between two machines
+
+```bash
+python -m quatinit keygen alice        # alice.key stays secret, alice.pub goes to Bob
+python -m quatinit keygen bob
+python -m quatinit listen  --key bob.key   --peer alice.pub
+python -m quatinit connect --key alice.key --peer bob.pub 127.0.0.1      # in another terminal
+```
+
+Two separate processes, a real TCP socket and a 9.1 kB binary handshake ([src/qsc/net.py](src/qsc/net.py)). Malformed, oversized and stalled connections are refused, and a cut connection is reported instead of looking like a normal goodbye. To listen for other machines, add `--host 0.0.0.0` and compare fingerprints by phone first.
+
 ## What is proved
 
 A [ProVerif](https://proverif.inria.fr) model of the v3 handshake runs on GitHub whenever the model or v3 changes, for any number of parallel sessions and an attacker who controls the network. Details and limits: [docs/FORMAL.md](docs/FORMAL.md).
@@ -79,7 +90,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 
 ## Tests
 
-238 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
+258 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 
@@ -92,7 +103,8 @@ python -m venv .venv
 
 | Run | Command |
 |---|---|
-| Send a message over v3 | `python -m redteam.sender --version v3 --msg "hello"` |
+| Post-quantum chat | `python -m quatinit --help` |
+| Send a message over the simulated network | `python -m redteam.sender --version v3 --msg "hello"` |
 | Post-quantum benchmark | `python -m benchmarks.pqc` |
 | Tests | `python -m pytest tests` |
 | Quantum signature console | `streamlit run app.py` |
@@ -102,7 +114,8 @@ Python 3.13 and `cryptography` 50 or newer. OpenSSL 3.5 or newer on the PATH for
 ## Layout
 
 ```
-src/qsc/        the secure channel: v3 handshake and records, earlier versions, BB84 simulation
+quatinit.py     post-quantum chat between two machines
+src/qsc/        the secure channel: v3 handshake and records, TCP transport, earlier versions, BB84 simulation
 benchmarks/     classical vs post-quantum: primitives, TLS 1.3, v3
 formal/         ProVerif model of the v3 handshake
 tests/          post-quantum, protocol hardening and quantum simulation tests
@@ -116,7 +129,8 @@ src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on
 
 - Research prototype. The handshake design is checked in a symbolic model, but the code is not verified, audited or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
 - All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
-- Identity keys are pinned per session. There is no certificate, rotation or revocation story yet.
+- Identity keys are pinned files. There is no certificate, rotation or revocation story yet.
+- The TCP listener takes one conversation at a time, and does a KEM and a signature for anyone who names the right identities, so it is not built to resist denial of service.
 - Python gives no constant-time or key-erasure guarantees.
 
 ## Licence

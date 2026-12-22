@@ -65,11 +65,15 @@ class ShorOracle:
     schemes (ML-KEM, ML-DSA), hash functions, or AES-256 beyond Grover's
     sqrt speed-up (still 2^128 for AES-256)."""
 
+    # Off unless a simulation asks for it: recording keeps ephemeral private
+    # keys alive, which would undo forward secrecy in a real process.
+    recording = False
     _registry: dict[str, Any] = {}
 
     @classmethod
     def register(cls, public_hex: str, private_obj: Any) -> None:
-        cls._registry[public_hex] = private_obj
+        if cls.recording:
+            cls._registry[public_hex] = private_obj
 
     def __init__(self, enabled: bool):
         self.enabled = enabled

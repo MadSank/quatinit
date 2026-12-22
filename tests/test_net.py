@@ -1,0 +1,220 @@
+"""v3 over real TCP sockets, and between two real processes."""
+import socket
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from src.qsc import net
+from src.qsc.bb84 import ProtocolAbort
+from src.qsc.v3 import HYBRID_768, PURE_1024, SUITES, Party
+from src.qsc.wire import ShorOracle
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _pair(suite=HYBRID_768):
+    return suite.sig_private.generate(), suite.sig_private.generate()
+
+
+def _run_both(a, b, seconds=5.0, a_peer=None, b_peer=None):
+    """Handshake over a real connection. Returns (alice, bob), each a Channel or the abort."""
+    with socket.create_server(("127.0.0.1", 0)) as srv:
+        out = {}
+
+        def bob():
+            sock, _ = srv.accept()
+            try:
+                out["b"] = net.handshake(sock, "B", b, b_peer or a.public_key(), seconds)
+            except ProtocolAbort as e:
+                out["b"] = e
+        t = threading.Thread(target=bob)
+        t.start()
+        try:
+            out["a"] = net.handshake(socket.create_connection(srv.getsockname()), "A", a, a_peer or b.public_key(), seconds)
+        except ProtocolAbort as e:
+            out["a"] = e
+        t.join(seconds + 5)
+    return out["a"], out["b"]
+
+
+@pytest.fixture
+def channels():
+    a, b = _run_both(*_pair())
+    yield a, b
+    a.close()
+    b.close()
+
+
+@pytest.mark.parametrize("suite", SUITES.values(), ids=SUITES)
+def test_messages_both_ways_over_tcp(suite):
+    a, b = _run_both(*_pair(suite))
+    a.send("hello")
+    a.send("")
+    a.send("bye")                       # a message that looks like the goodbye
+    b.send("héllo ☂")
+    a.finish()
+    b.finish()
+    assert [b.receive() for _ in range(4)] == ["hello", "", "bye", None]
+    assert [a.receive() for _ in range(2)] == ["héllo ☂", None]
+    a.close()
+    b.close()
+
+
+def test_binary_handshake_is_half_the_size_of_json(channels):
+    a, b = channels
+    assert a.handshake_bytes == b.handshake_bytes == 9115
+
+
+def test_encoding_round_trips():
+    for suite in SUITES.values():
+        a, b = _pair(suite)
+        alice, bob = Party("A", a, b.public_key(), suite), Party("B", b, a.public_key(), suite)
+        hello = alice.hello()
+        reply = bob.on_hello(hello)
+        finish = alice.on_reply(reply)
+        for kind, msg in ((net.HELLO, hello), (net.REPLY, reply), (net.FINISH, finish)):
+            body = net.encode(kind, suite, msg)
+            assert net.decode(kind, suite, body) == msg
+            for wrong in (body[:-1], body + b"\0", b""):
+                with pytest.raises(ProtocolAbort):
+                    net.decode(kind, suite, wrong)
+
+
+def test_stranger_is_refused():
+    a, b = _pair()
+    stranger = HYBRID_768.sig_private.generate()
+    ra, rb = _run_both(a, b, b_peer=stranger.public_key())
+    assert isinstance(ra, ProtocolAbort) and isinstance(rb, ProtocolAbort)
+    assert "wrong parties" in rb.reason
+
+
+def test_other_suite_is_refused():
+    a, _ = _pair(HYBRID_768)
+    b, peer = _pair(PURE_1024)
+    ra, rb = _run_both(a, b, a_peer=HYBRID_768.sig_private.generate().public_key(), b_peer=peer.public_key())
+    assert isinstance(ra, ProtocolAbort) and isinstance(rb, ProtocolAbort)
+
+
+def _bob_against(data, seconds=5.0, hold=False):
+    """Send raw bytes to a listening Bob; return (abort, seconds taken)."""
+    a, b = _pair()
+    ours, theirs = socket.socketpair()
+    if data:
+        ours.sendall(data)
+    if not hold:
+        ours.shutdown(socket.SHUT_WR)
+    t = time.monotonic()
+    with pytest.raises(ProtocolAbort) as e:
+        net.handshake(theirs, "B", b, a.public_key(), seconds)
+    ours.close()
+    return e.value, time.monotonic() - t
+
+
+@pytest.mark.parametrize("data,reason", [
+    (b"", "closed"),
+    (b"GET / HTTP/1.1\r\n\r\n", "unexpected"),
+    (b"\xff\xff\xff\xff\x01", "too large"),             # refused on the header alone
+    (b"\0\0\0\x02\x01\x09\x01", "version"),
+    (b"\0\0\0\x02\x01\x03\x07", "suite"),
+    (b"\0\0\0\x05\x01\x03\x01abc", "size"),
+])
+def test_malformed_input_is_refused(data, reason):
+    abort, _ = _bob_against(data)
+    assert reason in abort.reason
+
+
+def test_silent_peer_times_out():
+    abort, took = _bob_against(b"\0\0", seconds=0.3, hold=True)
+    assert "too long" in abort.reason and took < 3
+
+
+def test_slow_drip_cannot_extend_the_deadline():
+    a, b = _pair()
+    ours, theirs = socket.socketpair()
+    stop = threading.Event()
+
+    def drip():
+        for byte in (1266).to_bytes(4, "big") + b"\x01" + bytes(1000):
+            if stop.wait(0.05):
+                return
+            try:
+                ours.sendall(bytes([byte]))
+            except OSError:
+                return
+    threading.Thread(target=drip, daemon=True).start()
+    t = time.monotonic()
+    with pytest.raises(ProtocolAbort, match="too long"):
+        net.handshake(theirs, "B", b, a.public_key(), 0.5)
+    stop.set()
+    ours.close()
+    assert time.monotonic() - t < 3
+
+
+def test_cut_connection_is_not_a_clean_end(channels):
+    a, b = channels
+    a.send("one")
+    a.close()                           # no goodbye
+    assert b.receive() == "one"
+    with pytest.raises(ProtocolAbort, match="cut"):
+        b.receive()
+
+
+def test_changed_and_repeated_records_end_the_session(channels):
+    a, b = channels
+    rec = a._party.seal("mhi")
+    body = rec["hdr"]["seq"].to_bytes(8, "big") + bytes.fromhex(rec["ct"])
+    a._frames.send(net.RECORD, body[:-1] + bytes([body[-1] ^ 1]))
+    with pytest.raises(ProtocolAbort, match="bad record"):
+        b.receive()
+    a._frames.send(net.RECORD, body)
+    assert b.receive() == "hi"
+    a._frames.send(net.RECORD, body)
+    with pytest.raises(ProtocolAbort, match="out of order"):
+        b.receive()
+
+
+def test_message_size_limit(channels):
+    a, b = channels
+    a.send("x" * net.MAX_TEXT)
+    assert len(b.receive()) == net.MAX_TEXT
+    with pytest.raises(ValueError):
+        a.send("x" * (net.MAX_TEXT + 1))
+
+
+def test_ephemeral_keys_are_not_recorded(channels):
+    """The red-team simulator used to keep every X25519 private key, in every process."""
+    assert ShorOracle.recording is False and not ShorOracle._registry
+
+
+def test_identity_files(tmp_path):
+    key = net.create_identity(tmp_path / "id", passphrase=b"secret")
+    assert net.fingerprint(net.load_public(tmp_path / "id.pub")) == net.fingerprint(key.public_key())
+    assert net.load_private(tmp_path / "id.key", b"secret").public_key() == key.public_key()
+    with pytest.raises(ValueError):
+        net.load_private(tmp_path / "id.key", b"wrong")
+    with pytest.raises(FileExistsError):
+        net.create_identity(tmp_path / "id")
+
+
+def test_two_processes_talk(tmp_path):
+    for name in ("alice", "bob"):
+        net.create_identity(tmp_path / name)
+    cmd = [sys.executable, "-m", "quatinit"]
+    bob = subprocess.Popen([*cmd, "listen", "--port", "0", "--key", tmp_path / "bob.key", "--peer", tmp_path / "alice.pub",
+                            "--msg", "hi alice"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    try:
+        port = bob.stdout.readline().strip().rsplit(":", 1)[1]
+        alice = subprocess.run([*cmd, "connect", "127.0.0.1", "--port", port, "--key", tmp_path / "alice.key",
+                                "--peer", tmp_path / "bob.pub", "--msg", "hi bob", "--msg", "\x1b[2J"],
+                               cwd=ROOT, capture_output=True, text=True, encoding="utf-8", timeout=30,
+                               env={**__import__("os").environ, "PYTHONIOENCODING": "utf-8"})
+        out = bob.communicate(timeout=30)[0]
+    finally:
+        bob.kill()
+    assert alice.returncode == bob.returncode == 0, alice.stderr
+    assert "peer: hi alice" in alice.stdout
+    assert "peer: hi bob" in out and "\x1b" not in out      # no terminal control from the peer

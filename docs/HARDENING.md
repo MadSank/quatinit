@@ -131,3 +131,10 @@ some of the time. All are fixed; the suite passed five consecutive runs (206 tes
 | The console said the thresholds "guarantee" non-repudiation; the bound is statistical | Reworded | |
 
 Keys for messages still missing are kept, by design, until they arrive or fall out of the 64-message window.
+
+## Round 8: two real programs
+
+| Finding | Fix | Test |
+|---|---|---|
+| Round 7 dropped the ephemeral X25519 key from the party, but the red-team simulator's lookup table still held every such key for the life of the process | Keys are recorded only when the judge switches that on | `test_ephemeral_keys_are_not_recorded` |
+| The simulator cannot show length, timing or connection problems | A TCP transport with fixed-size fields, size limits checked before reading, one deadline for the whole handshake and an encrypted goodbye | `tests/test_net.py` |

@@ -167,7 +167,7 @@ Measured with OpenSSL's own client and server on localhost: one self-signed cert
 
 ## Quatinit v3 handshake
 
-Mutual authentication, QKD off. Messages are hex inside JSON for readability, which roughly doubles their size; a binary encoding would halve it.
+Mutual authentication, QKD off. Sizes here are the simulator's hex-in-JSON messages. The TCP version (`src/qsc/net.py`) uses a binary encoding: 9,115 bytes for the default suite.
 
 {v3_handshake()}
 """

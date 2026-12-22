@@ -19,3 +19,5 @@ recover_tests.py
 *.pptx
 .claude/
 .hallmark/
+# identity keys
+*.key

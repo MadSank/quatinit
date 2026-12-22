@@ -421,6 +421,8 @@ VERSIONS: dict[str, ChannelConfig | None] = {
 def run_session(version: str, messages: list[str], adversary: Adversary | None = None,
                 crqc: bool = False, replies: list[str] | None = None, v3_policy=None) -> SessionReport:
     adversary = adversary or PassiveTap()
+    if crqc:
+        ShorOracle.recording = True
     adversary.setup(AttackContext(version=version, shor=ShorOracle(crqc)))
     wire = Wire(adversary)
     report = SessionReport(version=version)
