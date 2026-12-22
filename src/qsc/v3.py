@@ -18,6 +18,10 @@ Design (after TLS 1.3 / hybrid post-quantum handshakes):
   own nonce (IV xor sequence number), a ratchet with a bounded skip window,
   padding, and a replay check.
 
+Algorithms come from a named Suite that both sides pin in advance. The suite
+name is in the hello, the signed transcript and every key derivation label.
+There is no negotiation, so there is nothing for an attacker to downgrade.
+
 Alice and Bob are separate objects. The only thing that crosses between them
 is the JSON payload on the Wire, so each side checks everything it receives
 against its own state.
@@ -57,8 +61,27 @@ def _expand(prk: bytes, label: str, context: bytes, n: int = 32) -> bytes:
     return HKDFExpand(algorithm=hashes.SHA3_256(), length=n, info=info).derive(prk)
 
 
+@dataclass(frozen=True)
+class Suite:
+    """A fixed set of public-key algorithms. Swapping one is a one-line change."""
+    name: str
+    kem_private: type
+    kem_public: type
+    sig_private: type
+    sig_public: type
+    x25519: bool                    # True = hybrid: safe if either exchange holds
+
+
+HYBRID_768 = Suite("x25519mlkem768-mldsa65", mlkem.MLKEM768PrivateKey, mlkem.MLKEM768PublicKey,
+                   mldsa.MLDSA65PrivateKey, mldsa.MLDSA65PublicKey, x25519=True)
+PURE_1024 = Suite("mlkem1024-mldsa87", mlkem.MLKEM1024PrivateKey, mlkem.MLKEM1024PublicKey,
+                  mldsa.MLDSA87PrivateKey, mldsa.MLDSA87PublicKey, x25519=False)
+SUITES = {s.name: s for s in (HYBRID_768, PURE_1024)}
+
+
 @dataclass
 class Policy:
+    suite: Suite = HYBRID_768
     qkd: str = "preferred"          # "required" | "preferred" | "off"
     qkd_config: QKDConfig = field(default_factory=lambda: QKDConfig(
         n_pulses=250000, rng="system", decoy=True, privacy_amplification="decoy", finite_size=True))
@@ -78,9 +101,12 @@ class Transcript:
 class Party:
     """One side of the conversation. Holds only its own secrets."""
 
-    def __init__(self, role: str, identity_sk, peer_pk):
+    def __init__(self, role: str, identity_sk, peer_pk, suite: Suite = HYBRID_768):
         if role not in ("A", "B"):
             raise ValueError("role must be A or B")
+        if not (isinstance(identity_sk, suite.sig_private) and isinstance(peer_pk, suite.sig_public)):
+            raise ValueError(f"identity keys do not match suite {suite.name}")
+        self.suite = suite
         self.role, self.sk, self.peer_pk = role, identity_sk, peer_pk
         # identity fingerprints go into the signed transcript
         self.my_id = hashlib.sha3_256(_raw(identity_sk.public_key())).hexdigest()[:32]
@@ -95,12 +121,13 @@ class Party:
         if not (self.role == "A" and self.state == "start"):
             raise ProtocolAbort("message out of order", "handshake")
         self.nonce = os.urandom(16).hex()
-        self.x = x25519.X25519PrivateKey.generate()
-        self.dk = mlkem.MLKEM768PrivateKey.generate()
-        xp = _raw(self.x.public_key()).hex()
-        ShorOracle.register(xp, self.x)
-        msg = {"v": VERSION, "nonce": self.nonce, "x25519": xp, "ek": _raw(self.dk.public_key()).hex(),
-               "id": self.my_id, "peer": self.peer_id}
+        self.dk = self.suite.kem_private.generate()
+        msg = {"v": VERSION, "suite": self.suite.name, "nonce": self.nonce,
+               "ek": _raw(self.dk.public_key()).hex(), "id": self.my_id, "peer": self.peer_id}
+        if self.suite.x25519:
+            self.x = x25519.X25519PrivateKey.generate()
+            msg["x25519"] = _raw(self.x.public_key()).hex()
+            ShorOracle.register(msg["x25519"], self.x)
         self.t.add("hello", msg); self.state = "sent_hello"
         return msg
 
@@ -109,19 +136,23 @@ class Party:
             raise ProtocolAbort("message out of order", "handshake")
         if msg.get("v") != VERSION:
             raise ProtocolAbort("unsupported version", "hello")
+        if msg.get("suite") != self.suite.name:
+            raise ProtocolAbort("suite is not the pinned one", "hello")
         if msg.get("id") != self.peer_id or msg.get("peer") != self.my_id:
             raise ProtocolAbort("hello names the wrong parties", "hello")
         self.t.add("hello", msg)
         self.nonce_a = msg["nonce"]
-        x = x25519.X25519PrivateKey.generate()
-        xp = _raw(x.public_key()).hex()
-        ShorOracle.register(xp, x)
-        ss_x = x.exchange(x25519.X25519PublicKey.from_public_bytes(bytes.fromhex(msg["x25519"])))
-        ss_k, ct = mlkem.MLKEM768PublicKey.from_public_bytes(bytes.fromhex(msg["ek"])).encapsulate()
+        ss_k, ct = self.suite.kem_public.from_public_bytes(bytes.fromhex(msg["ek"])).encapsulate()
         self.nonce = os.urandom(16).hex()
-        core = {"nonce": self.nonce, "x25519": xp, "ct": ct.hex(), "id": self.my_id}
+        core = {"nonce": self.nonce, "ct": ct.hex(), "id": self.my_id}
+        ss_x = b""
+        if self.suite.x25519:
+            x = x25519.X25519PrivateKey.generate()
+            core["x25519"] = _raw(x.public_key()).hex()
+            ShorOracle.register(core["x25519"], x)
+            ss_x = x.exchange(x25519.X25519PublicKey.from_public_bytes(bytes.fromhex(msg["x25519"])))
         self.t.add("reply-core", core)
-        self._derive_handshake(ss_k + ss_x)
+        self._derive_handshake(ss_k + ss_x)   # ML-KEM first, the X25519MLKEM768 order (RFC 10024)
         th = self.t.digest()
         sig = self.sk.sign(canon(["B signs", th.hex()])).hex()
         fin = hmac.new(self.fin_b, th, hashlib.sha3_256).hexdigest()
@@ -132,11 +163,14 @@ class Party:
     def on_reply(self, msg: dict) -> dict:
         if not (self.role == "A" and self.state == "sent_hello"):
             raise ProtocolAbort("message out of order", "handshake")
-        core = {k: msg[k] for k in ("nonce", "x25519", "ct", "id")}
+        fields = ("nonce", "ct", "id") + (("x25519",) if self.suite.x25519 else ())
+        core = {k: msg[k] for k in fields}
         if core["id"] != self.peer_id:
             raise ProtocolAbort("reply from the wrong party", "reply")
         self.t.add("reply-core", core)
-        ss_x = self.x.exchange(x25519.X25519PublicKey.from_public_bytes(bytes.fromhex(msg["x25519"])))
+        ss_x = b""
+        if self.suite.x25519:
+            ss_x = self.x.exchange(x25519.X25519PublicKey.from_public_bytes(bytes.fromhex(msg["x25519"])))
         ss_k = self.dk.decapsulate(bytes.fromhex(msg["ct"]))
         self.nonce_b = msg["nonce"]
         self._derive_handshake(ss_k + ss_x)
@@ -171,11 +205,11 @@ class Party:
     def _derive_handshake(self, shared: bytes) -> None:
         self.hs = _extract(b"", shared)
         th = self.t.digest()
-        self.fin_a = _expand(self.hs, "finished A", th)
-        self.fin_b = _expand(self.hs, "finished B", th)
+        self.fin_a = _expand(self.hs, f"{self.suite.name} finished A", th)
+        self.fin_b = _expand(self.hs, f"{self.suite.name} finished B", th)
 
     def _derive_master(self) -> None:
-        self.master = _extract(_expand(self.hs, "derived", b""), self.t.digest())
+        self.master = _extract(_expand(self.hs, f"{self.suite.name} derived", b""), self.t.digest())
         self.sid = self.t.digest().hex()[:32]   # both sides compute it; nobody chooses it
 
     def qkd_mac_keys(self):
@@ -280,6 +314,10 @@ def _deliver(wire: Wire, src: str, dst: str, kind: str, payload: dict) -> dict:
     return env.payload
 
 
+def _kem_name(suite: Suite) -> str:
+    return "mlkem1024" if suite.kem_private is mlkem.MLKEM1024PrivateKey else "mlkem768"
+
+
 def establish(wire: Wire, alice: "Party", bob: "Party", policy: Policy, report) -> None:
     m1 = _deliver(wire, "Alice", "Bob", "hello", alice.hello())
     m2 = _deliver(wire, "Bob", "Alice", "reply", bob.on_hello(m1))
@@ -287,7 +325,7 @@ def establish(wire: Wire, alice: "Party", bob: "Party", policy: Policy, report) 
     bob.on_finish(m3)
     if alice.sid != bob.sid:
         raise ProtocolAbort("transcripts differ", "finish")
-    report.key_sources += ["mlkem768", "x25519"]
+    report.key_sources += [_kem_name(alice.suite)] + (["x25519"] if alice.suite.x25519 else [])
 
     key_a = key_b = None
     if policy.qkd != "off":
@@ -309,9 +347,10 @@ def establish(wire: Wire, alice: "Party", bob: "Party", policy: Policy, report) 
 def run_v3(messages: list[str], wire: Wire, report, policy: Policy | None = None,
            replies: list[str] | None = None) -> tuple:
     policy = policy or Policy()
-    a_id, b_id = mldsa.MLDSA65PrivateKey.generate(), mldsa.MLDSA65PrivateKey.generate()
-    alice = Party("A", a_id, b_id.public_key())
-    bob = Party("B", b_id, a_id.public_key())
+    suite = policy.suite
+    a_id, b_id = suite.sig_private.generate(), suite.sig_private.generate()
+    alice = Party("A", a_id, b_id.public_key(), suite)
+    bob = Party("B", b_id, a_id.public_key(), suite)
     try:
         establish(wire, alice, bob, policy, report)
     except ProtocolAbort as e:

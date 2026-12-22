@@ -1,49 +1,70 @@
 # Quatinit
 
-**Quantum-safe messaging, built and attacked in simulation.** Quatinit combines quantum key distribution (BB84), NIST post-quantum cryptography (ML-KEM-768, ML-DSA-65) and Gottesman–Chuang quantum digital signatures into one secure channel, then tests it in a red-team arena where every defence is pinned by a regression test.
+[![Tests](https://github.com/MadSank/Quanting-It/actions/workflows/tests.yml/badge.svg)](https://github.com/MadSank/Quanting-It/actions/workflows/tests.yml)
 
-**Live demo:** [madsank.github.io/Quanting-It](https://madsank.github.io/Quanting-It/): type a sentence and watch it become hash bits, photons and ciphertext on its way from Alice to Bob, then drag Eve's dial to see how quickly an eavesdropper gets caught.
+**A hybrid post-quantum secure channel, with the cost of going quantum-safe measured.** Quatinit runs a mutually authenticated handshake on NIST's post-quantum standards, ML-KEM (FIPS 203) and ML-DSA (FIPS 204), alongside X25519. A photon-level simulation of quantum key distribution can be mixed in as an optional extra key.
 
----
+**Live demo:** [madsank.github.io/Quanting-It](https://madsank.github.io/Quanting-It/) · **Design notes:** [docs/PQC.md](docs/PQC.md) · **Benchmarks:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · **Review record:** [docs/HARDENING.md](docs/HARDENING.md)
 
-## What it does
+## Why
 
-| Layer | What it protects | Implementation |
+Traffic recorded today can be decrypted later by a quantum computer, so key exchange has to change before that machine exists. NIST's final transition report ([IR 8547](https://csrc.nist.gov/pubs/ir/8547/final), October 2026) deprecates RSA and elliptic-curve cryptography after 2030 and disallows it after 2035.
+
+## What it costs
+
+Real TLS 1.3 handshakes, measured with OpenSSL 3.5 (one certificate, server authentication):
+
+| Handshake | Total bytes | vs classical |
 |---|---|---|
-| **Photons** | Shared key that reveals any eavesdropper | Photon-level BB84 with weak coherent pulses, decoy states, Cascade error correction, finite-size bounds and Toeplitz privacy amplification (`src/qsc/bb84.py`, `src/qsc/physics.py`) |
-| **Lattices** | Key exchange and identity a quantum computer cannot break | ML-KEM-768 + X25519 hybrid key agreement, ML-DSA-65 signatures (`src/qsc/v3.py`) |
-| **One-time quantum signatures** | Message authorship with transferability to a third party | Gottesman–Chuang QDS: 32 positions, 128-bit keys, quantum fingerprints checked by destructive controlled-SWAP tests on Qiskit Aer (`src/qds_signer.py`, `src/swap_test.py`) |
-| **Data plane** | Confidentiality and integrity of every message | AES-256-GCM with per-direction keys and IVs, a per-message ratchet with a bounded skip window, replay rejection and length padding |
+| X25519 + ECDSA P-256 | 1,065 | 1.0x |
+| **X25519MLKEM768** + ECDSA P-256 | 3,330 | 3.1x |
+| **X25519MLKEM768 + ML-DSA-65** | 11,694 | 11.0x |
+| **ML-KEM-1024 + ML-DSA-87** | 15,770 | 14.8x |
 
-## Architecture
+Key exchange is the urgent half and the cheap one. Signatures are where the bytes go, which is why the two migrate separately. Reproduce it with `python -m benchmarks.pqc`.
 
-The protocol went through four versions, each built from what the previous one got wrong:
+## The channel (v3)
 
-| Version | Design | Status |
-|---|---|---|
-| **v0** | Signed packet (GC-QDS + ML-DSA tag), message sent in clear | Baseline |
-| **v1** | BB84 key + AES-256-GCM | First draft |
-| **v2** | Authenticated BB84 with decoys, ML-KEM + X25519 + QKD combined by HKDF, ratchet, signed packets | Hardened |
-| **v3** | Two independent parties; three-message hybrid handshake over a SHA3 transcript hash, one ML-DSA signature and Finished MAC per side; QKD under an explicit policy (`required` / `preferred` / `off`) with MAC-authenticated post-processing; separate keys per direction | **Recommended** |
-
-Measured over five honest sessions each (three messages):
-
-| | v1 | v2 | v3 |
-|---|---|---|---|
-| Seconds per session | 0.06 | 1.05 | 1.26 |
-| Data on the wire | 70 kB | 1,220 kB | 387 kB |
-| Safe replies from Bob | no | no | yes |
-| Plaintext read by a passive tap | 0.00 | 0.00 | 0.00 |
-
-## Red-team arena
-
-`redteam/` scores attack plugins against every version using hidden plaintexts the attacker never sees:
-
-```bash
-python -m redteam.judge redteam/attacks/example_passive.py --versions v0 v1 v2 v3
+```mermaid
+sequenceDiagram
+    participant A as Alice
+    participant B as Bob
+    A->>B: hello: suite, nonce, X25519 share, ML-KEM public key
+    B->>A: reply: nonce, X25519 share, ML-KEM ciphertext, ML-DSA signature, Finished MAC
+    A->>B: finish: ML-DSA signature, Finished MAC
+    Note over A,B: optional: mix in a BB84 key
+    A->>B: AES-256-GCM records
+    B->>A: AES-256-GCM records
 ```
 
-Five rounds of design review found and fixed issues ranging from a missing-signature bypass and unambiguous hashing to a Cascade error-correction bug that occasionally leaked enough parity to leave no secret key. Every finding, its fix and the test that keeps it fixed are recorded in [docs/HARDENING.md](docs/HARDENING.md).
+- **Hybrid key exchange.** ML-KEM-768 and X25519 secrets both feed the key schedule, so the session holds if either one does.
+- **Crypto-agility without downgrade.** Algorithms come from a named suite (`x25519mlkem768-mldsa65` or `mlkem1024-mldsa87`) pinned by both sides and bound into the signed transcript. Nothing is negotiated.
+- **Transcript binding.** Both identities, both shares and the ciphertext are hashed into every signature, MAC and key.
+- **Record layer.** Separate keys per direction, a per-message ratchet with a bounded skip window, replay rejection and length padding.
+- **Optional QKD.** Decoy-state BB84 with error correction and privacy amplification, under an explicit policy: `required`, `preferred` or `off`. It adds to ML-KEM and never replaces it.
+
+```python
+from src.qsc.channel import run_session
+from src.qsc.v3 import PURE_1024, Policy
+
+report = run_session("v3", ["hello"], v3_policy=Policy(suite=PURE_1024, qkd="off"))
+print(report.accepted, report.key_sources)      # ['hello'] ['mlkem1024']
+```
+
+## How it got here
+
+Each version fixed what review found wrong with the last. All findings, fixes and regression tests are in [docs/HARDENING.md](docs/HARDENING.md).
+
+| Version | Design | Main lesson |
+|---|---|---|
+| **v0** | Signed packet, message in clear | Signing is not confidentiality |
+| **v1** | BB84 key + AES-256-GCM | QKD without authentication, with a classical-only fallback, is not quantum-safe |
+| **v2** | ML-KEM + X25519 + authenticated BB84 | Signing every message costs 3x the traffic; both directions shared one key |
+| **v3** | Transcript-hashed handshake between two independent parties | **Recommended** |
+
+## Tests
+
+223 tests run on every push. The post-quantum ones ([tests/test_pqc.py](tests/test_pqc.py)) cover FIPS 203/204 sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 
@@ -56,31 +77,28 @@ python -m venv .venv
 
 | Run | Command |
 |---|---|
-| Streamlit console (sign, verify, Bell tests, threat lab) | `streamlit run app.py` |
-| CLI demo | `python demo.py` |
-| Send messages over a chosen version | `python -m redteam.sender --version v3 --msg "hello"` |
-| Test suite (206 tests) | `python -m pytest tests` |
-| Website locally | `python -m http.server 8602 --directory website/site` |
+| Send a message over v3 | `python -m redteam.sender --version v3 --msg "hello"` |
+| Post-quantum benchmark | `python -m benchmarks.pqc` |
+| Tests | `python -m pytest tests` |
+| Quantum signature console | `streamlit run app.py` |
 
-Tested on Python 3.13 with `cryptography` 50, which provides ML-KEM and ML-DSA.
+Python 3.13 and `cryptography` 50 or newer. OpenSSL 3.5 or newer on the PATH for the TLS benchmark and interop tests.
 
-## Project layout
+## Layout
 
 ```
-src/qsc/        quantum-safe channel: BB84, photon physics, v0–v3 protocols, wire model
-src/            GC quantum digital signatures, SWAP tests, teleportation, E91/CHSH monitoring
-src/ui/         Streamlit console theme and layout
-redteam/        sender, judge and attack-plugin interface
-tests/          206 tests, including the hardening regression suite
-website/site/   interactive explainer (static, deployed by GitHub Actions)
-docs/           hardening record and IBM hardware notes
+src/qsc/        the secure channel: v3 handshake and records, earlier versions, BB84 simulation
+benchmarks/     classical vs post-quantum: primitives, TLS 1.3, v3
+tests/          post-quantum, protocol hardening and quantum simulation tests
+docs/           PQC design notes, benchmarks, review record
+redteam/        harness that scores a channel version against an adversary model
+website/site/   the interactive demo
+src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on Qiskit Aer
 ```
 
 ## Limitations
 
-- Everything runs in simulation: photons, detectors and quantum memory are modelled in Python and Qiskit Aer, not on optical hardware.
-- BB84 post-processing still runs as one simulated function for both parties; the handshake and data plane are fully separated.
-- The GC layer signs 32 bits of a session-bound hash; a deployment relying on it alone should use 128 or more positions.
-- Identity keys are generated per session; real use needs out-of-band key exchange and revocation.
-
-See [docs/HARDENING.md](docs/HARDENING.md) for the full list.
+- Research prototype. It is not audited, formally verified or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
+- All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
+- Identity keys are pinned per session. There is no certificate, rotation or revocation story yet.
+- Python gives no constant-time or key-erasure guarantees.

@@ -12,3 +12,10 @@ redteam/secrets/
 # red-team generated output
 redteam/results/
 redteam/captures/
+# kept locally, not part of the project
+legacy_backup/
+website/previews/
+recover_tests.py
+*.pptx
+.claude/
+.hallmark/

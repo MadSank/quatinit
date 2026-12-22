@@ -1,7 +1,7 @@
 # Hardening record
 
 What was weak, what changed, and the test that keeps it fixed. Every row has a
-regression test in `tests/test_hardening.py` (186 tests pass in total).
+regression test in `tests/test_hardening.py`. Test counts below are from the time of each round.
 
 ## Legacy packet (v0)
 
@@ -113,3 +113,11 @@ some of the time. All are fixed; the suite passed five consecutive runs (206 tes
 | The Bell monitor compared about 50 pairs, so a full intercept-resend stayed under the 15% alarm about 4% of the time | Circuits run in one batched simulator call; default raised from 100 to 400 pairs (Bob's from 64). Missed 0 of 40 eavesdroppers, 0 false alarms in 40 clean runs, 0.075 s per check | `test_scenario_6_e91_disturbance`, `test_intercept_resend_detected_by_e91` |
 | The tampered-key test replaced 10 of 16 keys and claimed a chance below 0.1%; the real chance was about 5% | Replaces all 32 keys (about 1 in 100,000) | `test_qds_verify_tampered_key` |
 | A QKD abort discarded the statistics needed to diagnose it | Aborts now carry their statistics into the session report | used by the leak test |
+
+## Round 6: algorithm agility and standards checks
+
+| Finding | Fix | Test |
+|---|---|---|
+| v3's algorithms were hard-coded, so moving to other parameter sets meant editing the handshake | Named suites (`x25519mlkem768-mldsa65`, `mlkem1024-mldsa87`), pinned by both sides and bound into the hello, the signed transcript and the handshake key labels | `test_every_suite_delivers_both_ways`, `test_identity_key_must_match_suite` |
+| Agility usually brings downgrade risk | No negotiation: a hello naming any other suite aborts | `test_suite_cannot_be_changed_in_transit`, `test_peers_with_different_suites_refuse_to_talk` |
+| Nothing checked the FIPS 203/204 behaviour the protocol depends on | Tests for sizes, implicit rejection, the encapsulation-key modulus check, and two-way interop with the OpenSSL command line | `tests/test_pqc.py` |

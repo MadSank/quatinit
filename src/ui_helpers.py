@@ -571,7 +571,7 @@ def format_masked_key(key_bytes: bytes, visible_bytes: int = 2) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Complete Attack Matrix Catalogue (Grounded in ATTACK_MATRIX.md & metrics.py)
+# Complete Attack Matrix Catalogue (Grounded in docs/qds/THREAT_MATRIX.md & metrics.py)
 # ---------------------------------------------------------------------------
 ATTACK_CATALOGUE: List[Dict[str, Any]] = [
     {
