@@ -1,0 +1,60 @@
+name: Formal model
+
+on:
+  push:
+    branches: [main]
+    paths: ["formal/**", "src/qsc/v3.py", ".github/workflows/formal.yml"]
+  pull_request:
+    paths: ["formal/**", "src/qsc/v3.py"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ProVerif 2.05
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - id: cache
+        uses: actions/cache@v4
+        with:
+          path: proverif2.05/proverif
+          key: proverif-2.05
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ocaml ocaml-findlib
+          curl -fsSL -o proverif.tar.gz https://proverif.inria.fr/proverif2.05.tar.gz
+          echo "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4  proverif.tar.gz" | sha256sum -c
+          tar xzf proverif.tar.gz && cd proverif2.05 && ./build -nointeract
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proverif
+          path: proverif2.05/proverif
+
+  prove:
+    name: ${{ matrix.scenario }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [network, later-keys, harvest, x25519-broken, mlkem-broken, stolen-state,
+                   own-key-stolen, control-runs, control-peer-key, control-both-broken, control-old-state]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: proverif
+          path: bin
+      - name: Prove
+        shell: bash
+        run: |
+          chmod +x bin/proverif && export PATH="$PWD/bin:$PATH"
+          python3 formal/run.py ${{ matrix.scenario }} | tee -a "$GITHUB_STEP_SUMMARY"

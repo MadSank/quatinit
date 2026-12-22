@@ -1,0 +1,162 @@
+(* Symbolic model of the v3 handshake and record layer (src/qsc/v3.py), QKD off.
+
+   P and Q are honest and run both roles, with each other and with keys the
+   attacker supplies, in any number of parallel sessions. The attacker
+   controls the public channel c. Names follow the Python code.
+
+   Lines marked @name are kept only in scenarios that ask for them:
+     steal      everything a party still holds once its messages are done
+     steal-old  the handshake secret, which v3 kept before review round 7
+
+   One simplification: signatures and Finished MACs are checked, but the code
+   also hashes them into the running transcript and the model does not. ProVerif
+   copies nested terms, so including them makes it explode. They are functions
+   of the transcript so far and the same secrets, so the model binds less than
+   the code does, never more. *)
+
+type G.        (* X25519 public values *)
+type expo.     (* X25519 private values *)
+type kemsk.  type kempk.  type coins.
+type sigsk.  type sigpk.
+type nonce.  type label.
+
+free c: channel.
+
+(* ---- primitives, treated as perfect unless a scenario breaks them ---- *)
+
+const g: G.
+fun exp(G, expo): G.
+equation forall a: expo, b: expo; exp(exp(g, a), b) = exp(exp(g, b), a).
+
+fun kempub(kemsk): kempk.
+fun kemct(kempk, coins): bitstring.
+fun kemss(kempk, coins): bitstring.
+reduc forall k: kemsk, r: coins; decap(k, kemct(kempub(k), r)) = kemss(kempub(k), r).
+
+fun sigpub(sigsk): sigpk.
+fun sign(sigsk, bitstring): bitstring.
+reduc forall k: sigsk, m: bitstring; verify(sigpub(k), m, sign(k, m)) = true.
+
+fun hash(bitstring): bitstring.
+fun hextract(bitstring, bitstring): bitstring.
+fun hkdf(bitstring, label, bitstring): bitstring.
+fun mac(bitstring, bitstring): bitstring.
+fun fp(sigpk): bitstring.                        (* identity fingerprint *)
+
+fun aead(bitstring, bitstring, bitstring, bitstring): bitstring.   (* key, nonce, header, text *)
+reduc forall k: bitstring, n: bitstring, ad: bitstring, m: bitstring;
+  adec(k, n, ad, aead(k, n, ad, m)) = m.
+
+(* Breaks, usable only through the oracle processes below *)
+reduc forall a: expo; dlog(exp(g, a)) = a [private].
+reduc forall k: kemsk; kembreak(kempub(k)) = k [private].
+
+const zero, suite, afterReply, afterFinish, signsA, signsB, dirAB, dirBA, seq1, seq2: bitstring.
+const finishedA, finishedB, derived, trafficAB, trafficBA, ivAB, ivBA, lmsg, lchain: label.
+
+(* ---- identities, messages, stolen state ---- *)
+
+free skP, skQ: sigsk [private].
+free m1, m2, r1: bitstring [private].            (* Alice sends m1, m2; Bob sends r1 *)
+
+event BobReplies(sigpk, sigpk, bitstring).                 (* me, peer, transcript *)
+event AliceAccepts(sigpk, sigpk, bitstring).
+event BobAccepts(sigpk, sigpk, bitstring).
+event AliceKey(bitstring, bitstring).                      (* transcript, master secret *)
+event BobKey(bitstring, bitstring).
+event Sent(bitstring, bitstring, bitstring, bitstring).    (* transcript, direction, number, text *)
+event Received(bitstring, bitstring, bitstring, bitstring).
+event AliceDone().
+event BobDone().
+
+letfun honest(pk: sigpk) = (pk = sigpub(skP)) || (pk = sigpub(skQ)).
+
+(* ---- Party("A") ---- *)
+let Alice(skA: sigsk) =
+  new na: nonce; new x: expo; new dk: kemsk;     (* drawn first: keeps ProVerif's terms small *)
+  in(c, pkB: sigpk);
+  let pkA = sigpub(skA) in
+  let hello = (suite, na, exp(g, x), kempub(dk), fp(pkA), fp(pkB)) in
+  out(c, hello);
+  in(c, (nb: nonce, gy: G, ct: bitstring, idB: bitstring, sigB: bitstring, finB: bitstring));
+  if idB = fp(pkB) then
+  let t1 = hash((hello, nb, gy, ct, idB)) in
+  let hs = hextract(zero, (decap(dk, ct), exp(gy, x))) in
+  if verify(pkB, (signsB, t1), sigB) = true then
+  if finB = mac(hkdf(hs, finishedB, t1), t1) then
+  let t2 = hash((t1, afterReply)) in
+  let sigA = sign(skA, (signsA, t2)) in
+  let finA = mac(hkdf(hs, finishedA, t1), t2) in
+  let t3 = hash((t2, afterFinish)) in
+  let ms = hextract(hkdf(hs, derived, zero), t3) in
+  if honest(pkB) then
+  event AliceAccepts(pkA, pkB, t1);
+  event AliceKey(t1, ms);
+  out(c, (sigA, finA));
+  let tx0 = hkdf(ms, trafficAB, t3) in
+  let txiv = hkdf(ms, ivAB, t3) in
+  let rx0 = hkdf(ms, trafficBA, t3) in
+  let rxiv = hkdf(ms, ivBA, t3) in
+  let tx1 = hkdf(tx0, lchain, zero) in
+  (* Parallel, so any order is possible: more than the code allows, never less *)
+  ( (event Sent(t1, dirAB, seq1, m1);
+     out(c, aead(hkdf(tx0, lmsg, zero), (txiv, seq1), (t3, dirAB, seq1), m1)))
+  | (event Sent(t1, dirAB, seq2, m2);
+     out(c, aead(hkdf(tx1, lmsg, zero), (txiv, seq2), (t3, dirAB, seq2), m2)))
+  | (in(c, e: bitstring);
+     let r = adec(hkdf(rx0, lmsg, zero), (rxiv, seq1), (t3, dirBA, seq1), e) in
+     event Received(t1, dirBA, seq1, r);
+     event AliceDone())
+  (*@steal*)     | (phase 1; out(c, (hkdf(tx1, lchain, zero), txiv, hkdf(rx0, lchain, zero), rxiv, t3)))
+  (*@steal-old*) | (phase 1; out(c, hs))
+  ).
+
+(* ---- Party("B") ---- *)
+let Bob(skB: sigsk) =
+  new nb: nonce; new y: expo; new r: coins;
+  in(c, pkA: sigpk);
+  let pkB = sigpub(skB) in
+  in(c, hello: bitstring);
+  let (=suite, na: nonce, gx: G, ek: kempk, =fp(pkA), =fp(pkB)) = hello in
+  let ct = kemct(ek, r) in
+  let t1 = hash((hello, nb, exp(g, y), ct, fp(pkB))) in
+  let hs = hextract(zero, (kemss(ek, r), exp(gx, y))) in
+  let sigB = sign(skB, (signsB, t1)) in
+  let finB = mac(hkdf(hs, finishedB, t1), t1) in
+  event BobReplies(pkB, pkA, t1);
+  out(c, (nb, exp(g, y), ct, fp(pkB), sigB, finB));
+  in(c, (sigA: bitstring, finA: bitstring));
+  let t2 = hash((t1, afterReply)) in
+  if verify(pkA, (signsA, t2), sigA) = true then
+  if finA = mac(hkdf(hs, finishedA, t1), t2) then
+  let t3 = hash((t2, afterFinish)) in
+  let ms = hextract(hkdf(hs, derived, zero), t3) in
+  if honest(pkA) then
+  event BobAccepts(pkB, pkA, t1);
+  event BobKey(t1, ms);
+  let rx0 = hkdf(ms, trafficAB, t3) in
+  let rxiv = hkdf(ms, ivAB, t3) in
+  let tx0 = hkdf(ms, trafficBA, t3) in
+  let txiv = hkdf(ms, ivBA, t3) in
+  let rx1 = hkdf(rx0, lchain, zero) in
+  ( (event Sent(t1, dirBA, seq1, r1);
+     out(c, aead(hkdf(tx0, lmsg, zero), (txiv, seq1), (t3, dirBA, seq1), r1)))
+  | (in(c, e1: bitstring);
+     let a1 = adec(hkdf(rx0, lmsg, zero), (rxiv, seq1), (t3, dirAB, seq1), e1) in
+     event Received(t1, dirAB, seq1, a1))
+  | (in(c, e2: bitstring);
+     let a2 = adec(hkdf(rx1, lmsg, zero), (rxiv, seq2), (t3, dirAB, seq2), e2) in
+     event Received(t1, dirAB, seq2, a2);
+     event BobDone())
+  (*@steal*)     | (phase 1; out(c, (hkdf(tx0, lchain, zero), txiv, hkdf(rx1, lchain, zero), rxiv, t3)))
+  (*@steal-old*) | (phase 1; out(c, hs))
+  ).
+
+let Honest() =
+  out(c, (sigpub(skP), sigpub(skQ)))
+  | (!Alice(skP)) | (!Bob(skP)) | (!Alice(skQ)) | (!Bob(skQ)).
+
+(* ---- what a scenario may hand to the attacker ---- *)
+let QuantumComputer() = !in(c, X: G); out(c, dlog(X)).
+let KemBroken() = !in(c, ek: kempk); out(c, kembreak(ek)).
+let LeakIdentities() = out(c, (skP, skQ)).

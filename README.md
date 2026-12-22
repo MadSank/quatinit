@@ -1,10 +1,11 @@
 # Quatinit
 
 [![Tests](https://github.com/MadSank/quatinit/actions/workflows/tests.yml/badge.svg)](https://github.com/MadSank/quatinit/actions/workflows/tests.yml)
+[![Formal model](https://github.com/MadSank/quatinit/actions/workflows/formal.yml/badge.svg)](https://github.com/MadSank/quatinit/actions/workflows/formal.yml)
 
 **A hybrid post-quantum secure channel, with the cost of going quantum-safe measured.** Quatinit runs a mutually authenticated handshake on NIST's post-quantum standards, ML-KEM (FIPS 203) and ML-DSA (FIPS 204), alongside X25519. A photon-level simulation of quantum key distribution can be mixed in as an optional extra key.
 
-**Live demo:** [madsank.github.io/quatinit](https://madsank.github.io/quatinit/) · **Design notes:** [docs/PQC.md](docs/PQC.md) · **Benchmarks:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · **Review record:** [docs/HARDENING.md](docs/HARDENING.md)
+**Live demo:** [madsank.github.io/quatinit](https://madsank.github.io/quatinit/) · **Design notes:** [docs/PQC.md](docs/PQC.md) · **Benchmarks:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · **Formal model:** [docs/FORMAL.md](docs/FORMAL.md) · **Review record:** [docs/HARDENING.md](docs/HARDENING.md)
 
 ## Why
 
@@ -51,6 +52,20 @@ report = run_session("v3", ["hello"], v3_policy=Policy(suite=PURE_1024, qkd="off
 print(report.accepted, report.key_sources)      # ['hello'] ['mlkem1024']
 ```
 
+## What is proved
+
+A [ProVerif](https://proverif.inria.fr) model of the v3 handshake runs on GitHub whenever the model or v3 changes, for any number of parallel sessions and an attacker who controls the network. Details and limits: [docs/FORMAL.md](docs/FORMAL.md).
+
+| If the attacker also gets | Messages stay secret | Peers stay authenticated |
+|---|---|---|
+| A quantum computer and both identity keys, later | proved | |
+| ...and both parties' memory, after the session | proved | |
+| A break of X25519, from the start | proved | proved |
+| A break of ML-KEM, from the start | proved | proved |
+| Breaks of both, later (control) | **attack found**, as it should be | |
+
+This covers the design with ideal primitives, not the Python code.
+
 ## How it got here
 
 Each version fixed what review found wrong with the last. All findings, fixes and regression tests are in [docs/HARDENING.md](docs/HARDENING.md).
@@ -89,6 +104,7 @@ Python 3.13 and `cryptography` 50 or newer. OpenSSL 3.5 or newer on the PATH for
 ```
 src/qsc/        the secure channel: v3 handshake and records, earlier versions, BB84 simulation
 benchmarks/     classical vs post-quantum: primitives, TLS 1.3, v3
+formal/         ProVerif model of the v3 handshake
 tests/          post-quantum, protocol hardening and quantum simulation tests
 docs/           PQC design notes, benchmarks, review record
 redteam/        harness that scores a channel version against an adversary model
@@ -98,7 +114,11 @@ src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on
 
 ## Limitations
 
-- Research prototype. It is not audited, formally verified or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
+- Research prototype. The handshake design is checked in a symbolic model, but the code is not verified, audited or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
 - All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
 - Identity keys are pinned per session. There is no certificate, rotation or revocation story yet.
 - Python gives no constant-time or key-erasure guarantees.
+
+## Licence
+
+[MIT](LICENSE)
