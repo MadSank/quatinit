@@ -24,6 +24,16 @@ Real TLS 1.3 handshakes, measured with OpenSSL 3.5 (one certificate, server auth
 
 Key exchange is the urgent half and the cheap one. Signatures are where the bytes go, which is why the two migrate separately. Reproduce it with `python -m benchmarks.pqc`.
 
+In time, on a 100 ms round trip with a normal two-certificate chain ([docs/NETWORK.md](docs/NETWORK.md)):
+
+| Handshake | Median time |
+|---|---|
+| Classical | 202 ms |
+| Hybrid key exchange | 202 ms |
+| Hybrid key exchange + ML-DSA-65 certificates | 302 ms |
+
+The extra 100 ms is one round trip: the certificates overflow TCP's first burst. Raising that limit brings it back to 202 ms.
+
 ## The channel (v3)
 
 ```mermaid
@@ -98,7 +108,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 git clone https://github.com/MadSank/quatinit
 cd quatinit
 python -m venv .venv
-.venv/Scripts/pip install -r requirements.txt      # macOS/Linux: .venv/bin/pip
+.venv/Scripts/pip install --require-hashes -r requirements.lock      # macOS/Linux: .venv/bin/pip
 ```
 
 | Run | Command |
@@ -109,7 +119,7 @@ python -m venv .venv
 | Tests | `python -m pytest tests` |
 | Quantum signature console | `streamlit run app.py` |
 
-Python 3.13 and `cryptography` 50 or newer. OpenSSL 3.5 or newer on the PATH for the TLS benchmark and interop tests.
+`requirements.lock` pins every package by hash, and CI installs from it. Python 3.13 and `cryptography` 50 or newer. OpenSSL 3.5 or newer on the PATH for the TLS benchmark and interop tests.
 
 ## Layout
 

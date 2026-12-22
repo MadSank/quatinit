@@ -187,6 +187,10 @@ class Channel:
 
 def handshake(sock: socket.socket, role: str, identity, peer, seconds: float = HANDSHAKE_SECONDS) -> Channel:
     """Run v3 on a connected socket as "A" (client) or "B" (server)."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)      # do not hold back short messages
+    except OSError:
+        pass                            # not a TCP socket (tests use socketpair)
     frames = _Frames(sock)
     frames.deadline = time.monotonic() + seconds
     try:
