@@ -61,7 +61,7 @@ The primitives come from [`cryptography`](https://cryptography.io), which wraps 
 ## Not claimed
 
 - **The design is machine-checked, the code is not.** [FORMAL.md](FORMAL.md) covers a symbolic model of the handshake. It assumes ideal primitives and says nothing about bugs in the Python.
-- **Not validated.** The tests check sizes, rejection behaviour and OpenSSL interop, not NIST's ACVP vectors. The OpenSSL tool and the Python library share a code lineage, so interop mainly tests encodings and usage.
+- **Not FIPS validated.** The primitives match 200 of NIST's published ACVP vectors ([tests/test_nist_vectors.py](../tests/test_nist_vectors.py)), but validation is a formal process run by accredited labs. Two gaps: the library randomises encapsulation and signing, so their fixed-answer vectors cannot be replayed, and decapsulation vectors run through the OpenSSL command line because the library does not load expanded private keys. The OpenSSL tool and the Python library share a code lineage, so interop mainly tests encodings and usage.
 - **No side-channel claims.** Python cannot offer constant-time guarantees or reliable key erasure.
 - **No PKI.** Identity keys are pinned; there are no certificates, rotation or revocation.
 - **Not production software.** For real systems, use TLS 1.3 with `X25519MLKEM768`.

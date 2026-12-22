@@ -20,10 +20,10 @@ jobs:
       matrix:
         include:
           - name: Post-quantum and protocol
-            args: tests/test_pqc.py tests/test_hardening.py
+            args: tests/test_pqc.py tests/test_nist_vectors.py tests/test_hardening.py
             interop: true
           - name: Quantum simulation
-            args: tests --ignore=tests/test_pqc.py --ignore=tests/test_hardening.py
+            args: tests --ignore=tests/test_pqc.py --ignore=tests/test_nist_vectors.py --ignore=tests/test_hardening.py
     steps:
       - uses: actions/checkout@v5
       - run: pip install -r requirements.txt
