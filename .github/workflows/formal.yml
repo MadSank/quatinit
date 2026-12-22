@@ -22,7 +22,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: proverif2.05/proverif
           key: proverif-2.05
@@ -32,7 +32,7 @@ jobs:
           curl -fsSL -o proverif.tar.gz https://proverif.inria.fr/proverif2.05.tar.gz
           echo "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4  proverif.tar.gz" | sha256sum -c
           tar xzf proverif.tar.gz && cd proverif2.05 && ./build -nointeract
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: proverif
           path: proverif2.05/proverif
@@ -48,8 +48,8 @@ jobs:
         scenario: [network, later-keys, harvest, x25519-broken, mlkem-broken, stolen-state,
                    own-key-stolen, control-runs, control-peer-key, control-both-broken, control-old-state]
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: proverif
           path: bin
