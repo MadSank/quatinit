@@ -1,0 +1,12 @@
+line-length = 130
+
+[lint]
+# pyflakes, pycodestyle, likely bugs, security, modern syntax
+select = ["E", "F", "W", "B", "S", "UP"]
+# E501 long lines, E702 short paired statements, UP037 quoted annotations: style only.
+# S603: subprocess calls here never use a shell.
+ignore = ["E501", "E702", "UP037", "S603"]
+
+[lint.per-file-ignores]
+"tests/*" = ["S101"]
+"benchmarks/*" = ["S101", "S607", "B023"]      # functions are timed inside the loop that defines them

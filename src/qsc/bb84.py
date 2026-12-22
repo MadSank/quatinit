@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from src.qsc.physics import FibreModel, Pulse, Photon, bob_detect, poisson
+from src.qsc.physics import FibreModel, Pulse, bob_detect, poisson
 from src.qsc.wire import Envelope, Wire
 
 
@@ -128,7 +128,7 @@ class ClassicalLink:
 
 def _rng(cfg: QKDConfig):
     if cfg.rng == "mt":
-        return random.Random()          # seeded from os.urandom but predictable from outputs
+        return random.Random()          # noqa: S311  weak on purpose (v1): seeded from os.urandom but predictable from outputs
     return secrets.SystemRandom()
 
 
@@ -229,7 +229,9 @@ def run_bb84(link: ClassicalLink, wire: Wire, cfg: QKDConfig, A="Alice", B="Bob"
         reveal["decoy_bits"] = [b_map[i] for i in reveal["decoy_idx"]]
     got = link.send(B, A, "qkd_reveal", reveal)
     a_map = {i: bit for (i, bit, _) in a_sift}
-    errs = sum(1 for i, bb in zip(sample_idx, got["bits"]) if a_map.get(i) != bb)
+    if len(got["bits"]) != len(sample_idx):     # a short list would make the error rate look lower
+        raise ProtocolAbort("wrong number of sample bits", "qkd_reveal")
+    errs = sum(1 for i, bb in zip(sample_idx, got["bits"], strict=True) if a_map.get(i) != bb)
     qber = errs / max(1, len(sample_idx))
     stats["qber"] = qber
     stats["sample"] = len(sample_idx)
@@ -265,7 +267,7 @@ def run_bb84(link: ClassicalLink, wire: Wire, cfg: QKDConfig, A="Alice", B="Bob"
         got = link.send(A, B, "ec_perm", {"pass": pass_no, "seed": perm_seed, "k": k})
         perm = list(range(len(a_key)))
         if pass_no:
-            random.Random(got["seed"]).shuffle(perm)
+            random.Random(got["seed"]).shuffle(perm)    # noqa: S311  public, both sides need the same order
         blocks = [perm[s:s + int(got["k"])] for s in range(0, len(perm), int(got["k"]))]
         a_par = [int(a_key[b].sum() % 2) for b in blocks]
         got = link.send(A, B, "ec_parity", {"parities": a_par})
@@ -289,7 +291,7 @@ def run_bb84(link: ClassicalLink, wire: Wire, cfg: QKDConfig, A="Alice", B="Bob"
             leak += len(ans)
             nxt = {}
             touched = set()   # blocks whose parity changed during this round
-            for ((key_, idx), half, pa) in zip(items, reqs, got_a["p"]):
+            for ((key_, idx), half, pa) in zip(items, reqs, got_a["p"], strict=True):
                 if key_ in touched:
                     # this round's answer for it predates a flip inside it: the
                     # restart decision was already made when the flip happened
@@ -371,7 +373,7 @@ def _decoy_bounds(cfg, a_int, slots_a, bases_from_b, a_bases, a_map, reveal, sta
     Q = [det[i] / max(1, sent[i]) for i in range(3)]
     # Decoy-intensity sifted error rates from fully revealed bits
     errs = {1: [0, 0], 2: [0, 0]}
-    rmap = dict(zip(reveal.get("decoy_idx", []), reveal.get("decoy_bits", [])))
+    rmap = dict(zip(reveal.get("decoy_idx", []), reveal.get("decoy_bits", []), strict=True))
     for i, s in enumerate(slots_a):
         if 0 <= s < cfg.n_pulses and a_int[s] != 0 and a_bases[s] == bases_from_b[i] and i in rmap:
             errs[a_int[s]][0] += int(a_map.get(i) != rmap[i])

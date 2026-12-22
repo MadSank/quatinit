@@ -317,6 +317,16 @@ def _tamper_sift(env):
     return env
 
 
+def test_short_sample_reveal_is_refused():
+    """Fewer revealed bits used to mean fewer counted errors, so a lower error rate.
+    v1 does not authenticate this message, so the check itself has to catch it."""
+    def shorten(env):
+        env.payload["bits"] = env.payload["bits"][:3]
+        return env
+    rep = run_session("v1", MSGS, _Edit("qkd_reveal", shorten))
+    assert "wrong number of sample bits" in str(rep.abort_reason) + str(rep.qkd_stats)
+
+
 def test_v3_qkd_required_policy_aborts_without_photon_key():
     rep = run_session("v3", MSGS, _Edit("qkd_sift", _tamper_sift), v3_policy=Policy(qkd="required"))
     assert rep.aborted and "QKD required" in rep.abort_reason and not rep.accepted

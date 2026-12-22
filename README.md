@@ -100,7 +100,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 
 ## Tests
 
-258 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
+261 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 
@@ -141,6 +141,9 @@ src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on
 - All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
 - Identity keys are pinned files. There is no certificate, rotation or revocation story yet.
 - The TCP listener takes one conversation at a time, and does a KEM and a signature for anyone who names the right identities, so it is not built to resist denial of service.
+- Identity fingerprints cross the network in the clear, so an observer can tell which two identities are talking.
+- The ratchet protects earlier messages if keys are stolen, not later ones; start a new session to recover.
+- Private key files are readable only by their owner on Linux and macOS. On Windows they inherit the folder's permissions, so use `keygen --passphrase`.
 - Python gives no constant-time or key-erasure guarantees.
 
 ## Licence

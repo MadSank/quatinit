@@ -163,18 +163,41 @@ def test_cut_connection_is_not_a_clean_end(channels):
         b.receive()
 
 
-def test_changed_and_repeated_records_end_the_session(channels):
+def _record(channel, text):
+    rec = channel._party.seal(text)
+    return rec["hdr"]["seq"].to_bytes(8, "big") + bytes.fromhex(rec["ct"])
+
+
+def test_changed_record_ends_the_session(channels):
     a, b = channels
-    rec = a._party.seal("mhi")
-    body = rec["hdr"]["seq"].to_bytes(8, "big") + bytes.fromhex(rec["ct"])
+    body = _record(a, "mhi")
     a._frames.send(net.RECORD, body[:-1] + bytes([body[-1] ^ 1]))
+    a._frames.send(net.RECORD, body)    # the real one, right behind it
     with pytest.raises(ProtocolAbort, match="bad record"):
         b.receive()
+    with pytest.raises(ProtocolAbort):
+        b.receive()                     # no carrying on after tampering
+    with pytest.raises(net.Closed):
+        b.send("still here?")
+
+
+def test_repeated_record_ends_the_session(channels):
+    a, b = channels
+    body = _record(a, "mhi")
+    a._frames.send(net.RECORD, body)
     a._frames.send(net.RECORD, body)
     assert b.receive() == "hi"
-    a._frames.send(net.RECORD, body)
     with pytest.raises(ProtocolAbort, match="out of order"):
         b.receive()
+
+
+def test_nothing_follows_the_goodbye(channels):
+    a, b = channels
+    a.finish()
+    with pytest.raises(net.Closed):
+        a.send("one more")
+    a.finish()                          # harmless twice
+    assert b.receive() is None and b.receive() is None
 
 
 def test_message_size_limit(channels):

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import os
 import uuid
 from dataclasses import dataclass, field, replace
@@ -128,7 +127,7 @@ class _Receiver:
                 try:
                     self.peer_pk.verify(bytes.fromhex(p["sig"]), canon({"hdr": hdr, "ct": p["ct"]}))
                 except Exception:
-                    raise ValueError("bad signature")
+                    raise ValueError("bad signature") from None
             commit = None
             if self.cfg.ratchet:
                 mk, commit = self._ratchet_key(seq)
@@ -137,7 +136,7 @@ class _Receiver:
             try:
                 pt = AESGCM(mk).decrypt(seq.to_bytes(12, "big"), bytes.fromhex(p["ct"]), canon(hdr))
             except Exception:
-                raise ValueError("decryption failed")
+                raise ValueError("decryption failed") from None
             if self.cfg.pad_to:
                 n = int.from_bytes(pt[:4], "big")
                 if n > len(pt) - 4 or len(pt) % self.cfg.pad_to:

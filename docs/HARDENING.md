@@ -138,3 +138,14 @@ Keys for messages still missing are kept, by design, until they arrive or fall o
 |---|---|---|
 | Round 7 dropped the ephemeral X25519 key from the party, but the red-team simulator's lookup table still held every such key for the life of the process | Keys are recorded only when the judge switches that on | `test_ephemeral_keys_are_not_recorded` |
 | The simulator cannot show length, timing or connection problems | A TCP transport with fixed-size fields, size limits checked before reading, one deadline for the whole handshake and an encrypted goodbye | `tests/test_net.py` |
+
+## Round 9: review of the TCP transport
+
+| Finding | Fix | Test |
+|---|---|---|
+| A changed record raised an error, but the caller could carry on reading and sending, although the documentation said the session ends | The connection is closed for good on any bad record | `test_changed_record_ends_the_session` |
+| A message sent from another thread could follow the goodbye | The goodbye and the flag that blocks later messages are set under one lock | `test_nothing_follows_the_goodbye` |
+| Using a closed connection raised a raw socket error | Reported as a closed connection | `test_changed_record_ends_the_session` |
+| A shortened list of BB84 sample bits made the measured error rate look lower. v2 and v3 authenticate that message; v1 does not | The list must be complete | `test_short_sample_reveal_is_refused` |
+
+CI now also runs a linter with security rules and fails if the handshake and transport drop below 85% test coverage.

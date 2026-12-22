@@ -94,8 +94,8 @@ class _Frames:
     def _read(self, n: int) -> bytes:
         out = bytearray()
         while len(out) < n:
-            self._arm()
             try:
+                self._arm()
                 part = self.sock.recv(n - len(out))
             except TimeoutError:
                 raise ProtocolAbort("handshake took too long", "handshake") from None
@@ -109,8 +109,8 @@ class _Frames:
 
     def send(self, kind: int, body: bytes) -> None:
         frame = len(body).to_bytes(4, "big") + bytes([kind]) + body
-        self._arm()
         try:
+            self._arm()
             self.sock.sendall(frame)
         except TimeoutError:
             raise ProtocolAbort("handshake took too long", "handshake") from None
@@ -132,19 +132,20 @@ class _Frames:
 
 class Channel:
     """An established v3 session on a socket. One thread may send while another
-    receives. Any bad record ends the session: TCP delivers in order, so a
-    record that fails means tampering, not loss."""
+    receives. Any bad record closes the connection for good: TCP delivers in
+    order, so a record that fails means tampering, not loss."""
 
     def __init__(self, frames: _Frames, party: Party):
         self._frames, self._party = frames, party
         self._lock = threading.Lock()
-        self._said_bye = False
+        self._said_bye = self._peer_done = False
         self.handshake_bytes = frames.sent + frames.received
 
-    def _record(self, text: str) -> None:
+    def _record(self, text: str, last: bool = False) -> None:
         with self._lock:
             if self._said_bye:
                 raise Closed
+            self._said_bye = last       # set under the lock, so nothing follows the goodbye
             rec = self._party.seal(text)
             self._frames.send(RECORD, rec["hdr"]["seq"].to_bytes(8, "big") + bytes.fromhex(rec["ct"]))
 
@@ -156,6 +157,17 @@ class Channel:
     def receive(self) -> str | None:
         """The next message, or None once the peer has finished. A connection cut
         without an authenticated goodbye raises, so truncation is never silent."""
+        if self._peer_done:
+            return None
+        try:
+            text = self._next()
+        except ProtocolAbort:
+            self.close()                # stops our own sending too
+            raise
+        self._peer_done = text is None
+        return text
+
+    def _next(self) -> str | None:
         try:
             body = self._frames.receive(RECORD, MAX_FRAME)
         except Closed:
@@ -176,10 +188,9 @@ class Channel:
     def finish(self) -> None:
         """Tell the peer, under encryption, that nothing more is coming."""
         try:
-            self._record("bye")
+            self._record("bye", last=True)
         except Closed:
             pass
-        self._said_bye = True
 
     def close(self) -> None:
         self._frames.sock.close()

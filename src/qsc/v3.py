@@ -37,7 +37,7 @@ from dataclasses import dataclass, field, replace
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import mldsa, mlkem, x25519
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from cryptography.hazmat.primitives.kdf.hkdf import HKDF, HKDFExpand
+from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
 
 from src.qsc.bb84 import ClassicalLink, Endpoint, ProtocolAbort, QKDConfig, canon, run_bb84
 from src.qsc.wire import Envelope, ShorOracle, Wire
@@ -178,7 +178,7 @@ class Party:
         try:
             self.peer_pk.verify(bytes.fromhex(msg["sig"]), canon(["B signs", th.hex()]))
         except Exception:
-            raise ProtocolAbort("Bob's signature did not verify", "reply")
+            raise ProtocolAbort("Bob's signature did not verify", "reply") from None
         if not hmac.compare_digest(msg["fin"], hmac.new(self.fin_b, th, hashlib.sha3_256).hexdigest()):
             raise ProtocolAbort("Bob's Finished did not verify", "reply")
         self.t.add("reply-auth", {"sig": msg["sig"], "fin": msg["fin"]})
@@ -196,7 +196,7 @@ class Party:
         try:
             self.peer_pk.verify(bytes.fromhex(msg["sig"]), canon(["A signs", th2.hex()]))
         except Exception:
-            raise ProtocolAbort("Alice's signature did not verify", "finish")
+            raise ProtocolAbort("Alice's signature did not verify", "finish") from None
         if not hmac.compare_digest(msg["fin"], hmac.new(self.fin_a, th2, hashlib.sha3_256).hexdigest()):
             raise ProtocolAbort("Alice's Finished did not verify", "finish")
         self.t.add("finish", {"sig": msg["sig"], "fin": msg["fin"]})
@@ -249,7 +249,7 @@ class Party:
         try:
             body = AESGCM(mk).decrypt(self.rx.nonce(seq), bytes.fromhex(rec["ct"]), canon(hdr))
         except Exception:
-            raise ValueError("decryption failed")
+            raise ValueError("decryption failed") from None
         n = int.from_bytes(body[:4], "big")
         if n > len(body) - 4 or len(body) % PAD:
             raise ValueError("bad padding")
@@ -266,7 +266,7 @@ class _Direction:
         self.skipped: dict[int, bytes] = {}
 
     def nonce(self, seq: int) -> bytes:
-        return bytes(a ^ b for a, b in zip(self.iv, seq.to_bytes(12, "big")))
+        return bytes(a ^ b for a, b in zip(self.iv, seq.to_bytes(12, "big"), strict=True))
 
     @staticmethod
     def _step(chain: bytes):
@@ -343,7 +343,7 @@ def establish(wire: Wire, alice: "Party", bob: "Party", policy: Policy, report) 
         except ProtocolAbort as e:
             report.qkd_stats = {**e.stats, "abort": e.reason, "stage": e.stage}
             if policy.qkd == "required":
-                raise ProtocolAbort(f"QKD required but failed: {e.reason}", "qkd")
+                raise ProtocolAbort(f"QKD required but failed: {e.reason}", "qkd") from None
     alice.mix_qkd(key_a); bob.mix_qkd(key_b)
 
 

@@ -28,10 +28,23 @@ jobs:
       - uses: actions/checkout@v7
       - run: pip install --require-hashes -r requirements.lock
       - run: openssl version
-      - run: python -m pytest ${{ matrix.args }} -q -rs
+      - run: pip install coverage==7.18.0
+      - run: python -m coverage run --branch --source=src/qsc -m pytest ${{ matrix.args }} -q -rs
+      - name: Coverage of the handshake and transport
+        if: matrix.interop
+        run: |
+          python -m coverage report -m
+          python -m coverage report --include=src/qsc/v3.py,src/qsc/net.py --fail-under=85 --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Classical vs post-quantum benchmark
         if: matrix.interop
         run: python -m benchmarks.pqc >> "$GITHUB_STEP_SUMMARY"
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pipx run ruff==0.17.8 check src/qsc quatinit.py benchmarks tests/test_net.py tests/test_pqc.py tests/test_nist_vectors.py tests/test_hardening.py
 
   lock:
     name: Known vulnerabilities in pinned packages
