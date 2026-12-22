@@ -1,10 +1,10 @@
 # Quatinit
 
-[![Tests](https://github.com/MadSank/Quanting-It/actions/workflows/tests.yml/badge.svg)](https://github.com/MadSank/Quanting-It/actions/workflows/tests.yml)
+[![Tests](https://github.com/MadSank/quatinit/actions/workflows/tests.yml/badge.svg)](https://github.com/MadSank/quatinit/actions/workflows/tests.yml)
 
 **A hybrid post-quantum secure channel, with the cost of going quantum-safe measured.** Quatinit runs a mutually authenticated handshake on NIST's post-quantum standards, ML-KEM (FIPS 203) and ML-DSA (FIPS 204), alongside X25519. A photon-level simulation of quantum key distribution can be mixed in as an optional extra key.
 
-**Live demo:** [madsank.github.io/Quanting-It](https://madsank.github.io/Quanting-It/) · **Design notes:** [docs/PQC.md](docs/PQC.md) · **Benchmarks:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · **Review record:** [docs/HARDENING.md](docs/HARDENING.md)
+**Live demo:** [madsank.github.io/quatinit](https://madsank.github.io/quatinit/) · **Design notes:** [docs/PQC.md](docs/PQC.md) · **Benchmarks:** [docs/BENCHMARKS.md](docs/BENCHMARKS.md) · **Review record:** [docs/HARDENING.md](docs/HARDENING.md)
 
 ## Why
 
@@ -69,8 +69,8 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 ## Quick start
 
 ```bash
-git clone https://github.com/MadSank/Quanting-It
-cd Quanting-It
+git clone https://github.com/MadSank/quatinit
+cd quatinit
 python -m venv .venv
 .venv/Scripts/pip install -r requirements.txt      # macOS/Linux: .venv/bin/pip
 ```
