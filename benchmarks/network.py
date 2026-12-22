@@ -33,7 +33,10 @@ CASES = {                               # name: (key exchange, certificate keys)
     "Hybrid key + ML-DSA-65": ("X25519MLKEM768", ["ML-DSA-65"]),
     "ML-KEM-1024 + ML-DSA-87": ("MLKEM1024", ["ML-DSA-87"]),
 }
-NETWORKS = [("20 ms, no loss", 20, 0), ("100 ms, no loss", 100, 0), ("100 ms, 1% loss", 100, 1), ("100 ms, 3% loss", 100, 3)]
+# name: round trip (ms), loss (%), packets a TCP connection may send before the first reply.
+# Linux starts with 10. The last network tests whether that limit explains the results.
+NETWORKS = [("20 ms", 20, 0, 10), ("100 ms", 100, 0, 10), ("100 ms, 1% loss", 100, 1, 10), ("100 ms, 3% loss", 100, 3, 10),
+            ("100 ms, first burst 30 packets", 100, 0, 30)]
 AT_ONCE = 16
 
 
@@ -117,7 +120,9 @@ def worker(d, samples):
     print(json.dumps({"times": times, "sizes": sizes(client, server)}))
 
 
-def network(rtt, loss):
+def network(rtt, loss, burst):
+    sh("ip", "route", "replace", "local", "127.0.0.1", "dev", "lo", "table", "local", "src", "127.0.0.1",
+       "initcwnd", str(burst), "initrwnd", "44")
     # Loopback carries both directions, so each packet waits half the round trip
     sh("tc", "qdisc", "replace", "dev", "lo", "root", "netem", "limit", "100000", "delay", f"{rtt / 2}ms", "loss", f"{loss}%")
 
@@ -135,8 +140,8 @@ def main():
                 make_chain(d, key)
                 Path(d, "openssl.cnf").write_text("openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = tls\n"
                                                   f"[tls]\nGroups = {group}\n")
-                for net, rtt, loss in NETWORKS:
-                    network(rtt, loss)
+                for net, rtt, loss, burst in NETWORKS:
+                    network(rtt, loss, burst)
                     r = subprocess.run([sys.executable, "-m", "benchmarks.network", "--worker", d, str(samples)],
                                        env={**os.environ, "OPENSSL_CONF": str(Path(d, "openssl.cnf"))},
                                        capture_output=True, text=True, timeout=600)
@@ -148,11 +153,11 @@ def main():
         subprocess.run(["tc", "qdisc", "del", "dev", "lo", "root"], capture_output=True)
     print(f"Python {platform.python_version()}, {ssl.OPENSSL_VERSION}, Linux {platform.release()}. "
           f"{samples} handshakes per cell, {AT_ONCE} at a time.\n")
-    print("| Handshake | Client sends (B) | Server sends (B) | " + " | ".join(n for n, _, _ in NETWORKS) + " |")
+    print("| Handshake | Client sends (B) | Server sends (B) | " + " | ".join(n for n, *_ in NETWORKS) + " |")
     print("|---|---|---|" + "---|" * len(NETWORKS))
     for case in CASES:
         cells = []
-        for net, _, _ in NETWORKS:
+        for net, *_ in NETWORKS:
             t = results[case, net]
             cells.append(f"{statistics.median(t):.0f} / {t[int(len(t) * 0.95)]:.0f}")
         print(f"| {case} | {size[case][0]:,} | {size[case][1]:,} | " + " | ".join(cells) + " |")
