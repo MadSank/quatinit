@@ -13,6 +13,7 @@ encoding and both sides hash the same transcript.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import socket
 import threading
@@ -22,7 +23,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import serialization as ser
 from cryptography.hazmat.primitives.asymmetric import mldsa
 
-from src.qsc.bb84 import ProtocolAbort
+from src.qsc.bb84 import ProtocolAbort, canon
 from src.qsc.v3 import HYBRID_768, PURE_1024, VERSION, Party, Suite
 
 HELLO, REPLY, FINISH, RECORD = 1, 2, 3, 4
@@ -265,6 +266,38 @@ def create_identity(path: Path, suite: Suite = HYBRID_768, passphrase: bytes | N
         with os.fdopen(os.open(file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode), "wb") as f:
             f.write(data)
     return key
+
+
+def _rotation_text(old_public, new_public) -> bytes:
+    raw = [k.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo).hex() for k in (old_public, new_public)]
+    return canon(["quatinit key rotation v1", *raw])        # no handshake signature starts like this
+
+
+def make_rotation(old_key, new_key) -> str:
+    """A statement that new_key replaces old_key. The old key vouches for the new
+    one, and the new key signs too, so nobody can claim a key they do not hold."""
+    text = _rotation_text(old_key.public_key(), new_key.public_key())
+    pem = new_key.public_key().public_bytes(ser.Encoding.PEM, ser.PublicFormat.SubjectPublicKeyInfo).decode()
+    return json.dumps({"new": pem, "signed_by_old": old_key.sign(text).hex(), "signed_by_new": new_key.sign(text).hex()})
+
+
+def apply_rotation(pub_file: Path, statement: str):
+    """Replace a pinned public key if the key pinned now signed the statement.
+    An old statement cannot be replayed: it names a key that is no longer pinned."""
+    old = load_public(pub_file)
+    try:
+        msg = json.loads(statement)
+        new = ser.load_pem_public_key(msg["new"].encode())
+        suite_of(new)
+        text = _rotation_text(old, new)
+        old.verify(bytes.fromhex(msg["signed_by_old"]), text)
+        new.verify(bytes.fromhex(msg["signed_by_new"]), text)
+    except Exception:
+        raise ValueError(f"not a valid replacement for the key in {pub_file}") from None
+    tmp = Path(f"{pub_file}.new")
+    tmp.write_text(msg["new"], encoding="ascii")
+    os.replace(tmp, pub_file)           # the pinned file is always whole
+    return new
 
 
 def load_private(path: Path, passphrase: bytes | None = None):

@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import socket
 import sys
 import threading
 
 from src.qsc.bb84 import ProtocolAbort
-from src.qsc.net import Closed, create_identity, fingerprint, handshake, load_private, load_public, suite_of
+from src.qsc.net import (Closed, apply_rotation, create_identity, fingerprint, handshake, load_private, load_public,
+                         make_rotation, suite_of)
 from src.qsc.v3 import HYBRID_768, SUITES
 
 PORT = 7768
@@ -30,6 +32,13 @@ def _load_key(path):
         return load_private(path)
     except TypeError:                   # the file is encrypted
         return load_private(path, getpass.getpass(f"Passphrase for {path}: ").encode())
+
+
+def _new_passphrase(ap):
+    secret = getpass.getpass("New passphrase: ").encode()
+    if not secret or secret != getpass.getpass("Again: ").encode():
+        ap.error("passphrases are empty or differ")
+    return secret
 
 
 def _printable(text: str) -> str:
@@ -72,6 +81,13 @@ def main(argv=None) -> int:
     k.add_argument("name")
     k.add_argument("--suite", choices=list(SUITES), default=HYBRID_768.name)
     k.add_argument("--passphrase", action="store_true", help="encrypt the private key")
+    r = sub.add_parser("rotate", help="replace your identity with a new one, vouched for by the old")
+    r.add_argument("old", help="your current .key file")
+    r.add_argument("name", help="name for the new identity")
+    r.add_argument("--passphrase", action="store_true", help="encrypt the new private key")
+    u = sub.add_parser("update", help="accept a peer's new key")
+    u.add_argument("pub", help="the .pub file you have pinned; it is replaced")
+    u.add_argument("rotation", help="the .rotation file the peer sent")
     f = sub.add_parser("fingerprint", help="show a public key's fingerprint")
     f.add_argument("pub")
     for name in ("listen", "connect"):
@@ -87,14 +103,26 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
 
     if a.cmd == "keygen":
-        secret = None
-        if a.passphrase:
-            secret = getpass.getpass("New passphrase: ").encode()
-            if not secret or secret != getpass.getpass("Again: ").encode():
-                ap.error("passphrases are empty or differ")
+        secret = _new_passphrase(ap) if a.passphrase else None
         key = create_identity(a.name, SUITES[a.suite], secret)
         print(f"{a.name}.key  private{'' if secret else ', NOT encrypted'}: keep it secret\n{a.name}.pub  public\n"
               f"fingerprint: {fingerprint(key.public_key())}")
+        return 0
+    if a.cmd == "rotate":
+        old = _load_key(a.old)
+        if os.path.exists(f"{a.name}.rotation"):
+            ap.error(f"{a.name}.rotation already exists")
+        new = create_identity(a.name, suite_of(old), _new_passphrase(ap) if a.passphrase else None)
+        with open(f"{a.name}.rotation", "x", encoding="ascii") as out:
+            out.write(make_rotation(old, new))
+        print(f"send {a.name}.rotation to your peers; once they have updated, delete {a.old}\nfingerprint: {fingerprint(new.public_key())}")
+        return 0
+    if a.cmd == "update":
+        if os.path.getsize(a.rotation) > 100_000:
+            ap.error("that is not a rotation file")
+        with open(a.rotation, encoding="ascii") as src:
+            new = apply_rotation(a.pub, src.read())
+        print(f"{a.pub} updated\nfingerprint: {fingerprint(new)}")
         return 0
     if a.cmd == "fingerprint":
         print(fingerprint(load_public(a.pub)))

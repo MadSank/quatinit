@@ -21,3 +21,4 @@ recover_tests.py
 .hallmark/
 # identity keys
 *.key
+*.rotation

@@ -71,7 +71,9 @@ python -m quatinit listen  --key bob.key   --peer alice.pub
 python -m quatinit connect --key alice.key --peer bob.pub 127.0.0.1      # in another terminal
 ```
 
-Two separate processes, a real TCP socket and a 9.1 kB binary handshake ([src/qsc/net.py](src/qsc/net.py)). Malformed, oversized and stalled connections are refused, and a cut connection is reported instead of looking like a normal goodbye. To listen for other machines, add `--host 0.0.0.0` and compare fingerprints by phone first.
+Two separate processes, a real TCP socket and a 9.1 kB binary handshake ([src/qsc/net.py](src/qsc/net.py)). Malformed, oversized and stalled connections are refused, and a cut connection is reported instead of looking like a normal goodbye. To replace a key, run `python -m quatinit rotate alice.key alice2` and send Bob `alice2.rotation`; he accepts it with `python -m quatinit update alice.pub alice2.rotation`. The old key signs for the new one, and a used statement cannot be replayed.
+
+To listen for other machines, add `--host 0.0.0.0` and compare fingerprints by phone first.
 
 ## What is proved
 
@@ -100,7 +102,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 
 ## Tests
 
-261 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
+264 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 
@@ -139,7 +141,7 @@ src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on
 
 - Research prototype. The handshake design is checked in a symbolic model, but the code is not verified, audited or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
 - All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
-- Identity keys are pinned files. There is no certificate, rotation or revocation story yet.
+- Identity keys are pinned files, with no certificates and no revocation. Rotation trusts the old key, so if that key is stolen, exchange fingerprints again instead.
 - The TCP listener takes one conversation at a time, and does a KEM and a signature for anyone who names the right identities, so it is not built to resist denial of service.
 - Identity fingerprints cross the network in the clear, so an observer can tell which two identities are talking.
 - The ratchet protects earlier messages if keys are stolen, not later ones; start a new session to recover.

@@ -1,4 +1,5 @@
 """v3 over real TCP sockets, and between two real processes."""
+import json
 import socket
 import subprocess
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import quatinit
 from src.qsc import net
 from src.qsc.bb84 import ProtocolAbort
 from src.qsc.v3 import HYBRID_768, PURE_1024, SUITES, Party
@@ -221,6 +223,47 @@ def test_identity_files(tmp_path):
         net.load_private(tmp_path / "id.key", b"wrong")
     with pytest.raises(FileExistsError):
         net.create_identity(tmp_path / "id")
+
+
+def test_rotation_moves_the_pin_and_cannot_be_replayed(tmp_path):
+    for suite in SUITES.values():
+        one, two, three = (suite.sig_private.generate() for _ in range(3))
+        pin = tmp_path / f"{suite.name}.pub"
+        pin.write_bytes(one.public_key().public_bytes(net.ser.Encoding.PEM, net.ser.PublicFormat.SubjectPublicKeyInfo))
+        first, second = net.make_rotation(one, two), net.make_rotation(two, three)
+        with pytest.raises(ValueError):
+            net.apply_rotation(pin, second)         # skips a step
+        net.apply_rotation(pin, first)
+        assert net.load_public(pin) == two.public_key()
+        for stale in (first, net.make_rotation(one, three)):     # replayed, or signed by the retired key
+            with pytest.raises(ValueError):
+                net.apply_rotation(pin, stale)
+        net.apply_rotation(pin, second)
+        assert net.load_public(pin) == three.public_key()
+
+
+def test_forged_rotation_leaves_the_pin_alone(tmp_path):
+    key, stranger = _pair()
+    net.create_identity(tmp_path / "x")
+    pin = tmp_path / "x.pub"
+    before = pin.read_bytes()
+    good = json.loads(net.make_rotation(net.load_private(tmp_path / "x.key"), key))
+    forged = json.loads(net.make_rotation(stranger, key))
+    swapped = {**good, "new": json.loads(net.make_rotation(key, stranger))["new"]}
+    unproven = {**good, "signed_by_new": forged["signed_by_old"]}
+    for bad in (forged, swapped, unproven, {}, [], {**good, "new": "junk"}):
+        with pytest.raises(ValueError, match="not a valid replacement"):
+            net.apply_rotation(pin, json.dumps(bad))
+    assert pin.read_bytes() == before
+
+
+def test_rotation_from_the_command_line(tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path)
+    for args in (["keygen", "alice"], ["rotate", "alice.key", "alice2"], ["update", "alice.pub", "alice2.rotation"]):
+        assert quatinit.main(args) == 0
+    assert (tmp_path / "alice.pub").read_text() == (tmp_path / "alice2.pub").read_text()
+    with pytest.raises(ValueError):
+        quatinit.main(["update", "alice.pub", "alice2.rotation"])       # already used
 
 
 def test_two_processes_talk(tmp_path):
