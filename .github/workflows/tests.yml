@@ -41,4 +41,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: pip install pip-audit && pip-audit --require-hashes --disable-pip -r requirements.lock
+      # CVE-2026-137940 (Pillow): no fixed release as of 2026-12-23. Pillow only arrives through
+      # Streamlit and Matplotlib for the local console, and nothing here opens outside images.
+      # Remove the exception once a fix is out.
+      - run: pip install pip-audit && pip-audit --require-hashes --disable-pip --ignore-vuln CVE-2026-137940 -r requirements.lock

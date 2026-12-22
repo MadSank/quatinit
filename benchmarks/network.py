@@ -33,10 +33,11 @@ CASES = {                               # name: (key exchange, certificate keys)
     "Hybrid key + ML-DSA-65": ("X25519MLKEM768", ["ML-DSA-65"]),
     "ML-KEM-1024 + ML-DSA-87": ("MLKEM1024", ["ML-DSA-87"]),
 }
-# name: round trip (ms), loss (%), packets a TCP connection may send before the first reply.
-# Linux starts with 10. The last network tests whether that limit explains the results.
-NETWORKS = [("20 ms", 20, 0, 10), ("100 ms", 100, 0, 10), ("100 ms, 1% loss", 100, 1, 10), ("100 ms, 3% loss", 100, 3, 10),
-            ("100 ms, first burst 30 packets", 100, 0, 30)]
+# name: round trip (ms), loss (%), packets TCP may send before the first reply (Linux: 10), TCP_NODELAY.
+# Web servers set TCP_NODELAY. The last two networks test why large certificates cost a round trip.
+NETWORKS = [("20 ms", 20, 0, 10, 1), ("100 ms", 100, 0, 10, 1), ("100 ms, 1% loss", 100, 1, 10, 1),
+            ("100 ms, 3% loss", 100, 3, 10, 1), ("100 ms, first burst 30 packets", 100, 0, 30, 1),
+            ("same, without TCP_NODELAY", 100, 0, 30, 0)]
 AT_ONCE = 16
 
 
@@ -92,7 +93,7 @@ def sizes(client, server):
     return up, down
 
 
-def worker(d, samples):
+def worker(d, samples, nodelay):
     """One case on the network as currently configured. Runs in its own process, because
     OpenSSL reads the key-exchange group from OPENSSL_CONF once."""
     client, server = contexts(d)
@@ -100,6 +101,7 @@ def worker(d, samples):
 
     def answer(sock):
         try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, nodelay)
             with server.wrap_socket(sock, server_side=True) as s:
                 s.recv(1)
         except OSError:
@@ -113,6 +115,7 @@ def worker(d, samples):
     def once(_):
         t = time.perf_counter()
         with socket.create_connection(listener.getsockname(), 60) as raw:
+            raw.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, nodelay)
             with client.wrap_socket(raw, server_hostname="localhost"):
                 return (time.perf_counter() - t) * 1000
     with ThreadPoolExecutor(AT_ONCE) as pool:
@@ -129,7 +132,7 @@ def network(rtt, loss, burst):
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--worker":
-        return worker(sys.argv[2], int(sys.argv[3]))
+        return worker(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
     samples = int(sys.argv[1]) if len(sys.argv) > 1 else 400
     sh("ip", "link", "set", "lo", "mtu", "1500")
     sh("ethtool", "-K", "lo", "tso", "off", "gso", "off", "gro", "off")     # real packet sizes, lost one at a time
@@ -140,9 +143,9 @@ def main():
                 make_chain(d, key)
                 Path(d, "openssl.cnf").write_text("openssl_conf = init\n[init]\nssl_conf = ssl\n[ssl]\nsystem_default = tls\n"
                                                   f"[tls]\nGroups = {group}\n")
-                for net, rtt, loss, burst in NETWORKS:
+                for net, rtt, loss, burst, nodelay in NETWORKS:
                     network(rtt, loss, burst)
-                    r = subprocess.run([sys.executable, "-m", "benchmarks.network", "--worker", d, str(samples)],
+                    r = subprocess.run([sys.executable, "-m", "benchmarks.network", "--worker", d, str(samples), str(nodelay)],
                                        env={**os.environ, "OPENSSL_CONF": str(Path(d, "openssl.cnf"))},
                                        capture_output=True, text=True, timeout=600)
                     if r.returncode:
