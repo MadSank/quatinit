@@ -112,7 +112,7 @@ class Party:
         self.my_id = hashlib.sha3_256(_raw(identity_sk.public_key())).hexdigest()[:32]
         self.peer_id = hashlib.sha3_256(_raw(peer_pk)).hexdigest()[:32]
         self.t = Transcript()
-        self.master = None
+        self.master = self.hs = self.fin_a = self.fin_b = self.dk = self.x = None
         self.state = "start"
         self.qkd_used = False
 
@@ -225,7 +225,10 @@ class Party:
         self.send_dir, self.recv_dir = mine, theirs
         self.tx = _Direction(_expand(self.master, "traffic " + mine, th), _expand(self.master, "iv " + mine, th, 12))
         self.rx = _Direction(_expand(self.master, "traffic " + theirs, th), _expand(self.master, "iv " + theirs, th, 12))
-        self.master = None   # nothing long-lived left to steal once traffic keys exist
+        # Any of these could rebuild the first traffic key, which would let someone
+        # who steals this object later read earlier messages despite the ratchet.
+        # (Python only drops the references; it cannot promise the memory is erased.)
+        self.master = self.hs = self.fin_a = self.fin_b = self.dk = self.x = None
 
     # ---- records -----------------------------------------------------------
     def seal(self, text: str) -> dict:

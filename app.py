@@ -243,7 +243,7 @@ with tabs[0]:
         st.markdown(
             """
             * **Asymmetric Unforgeability**: Verifiers hold quantum public keys that permit verification but are mathematically insufficient to reconstruct Alice's private key.
-            * **Transferability & Dispute Resolution**: Verified signatures can be forwarded to Charlie. Thresholds $c_1 < c_2$ mathematically guarantee that Bob cannot accept a signature that Charlie rejects.
+            * **Transferability & Dispute Resolution**: Verified signatures can be forwarded to Charlie. Thresholds $c_1 < c_2$ make it unlikely, not impossible, that Bob accepts a signature Charlie rejects.
             * **Logical Finite-Copy Accounting**: Each verification destructively consumes a quantum copy. Software enforces strict copy accounting; no physical cloning protection is fabricated.
             """
         )
@@ -500,7 +500,7 @@ with tabs[2]:
                         f"""
                         <div class="soc-card-success">
                             <span class="status-badge status-badge-accept">TRANSFER STATUS: ACCEPTED ({c_res.outcome.value})</span><br><br>
-                            Charlie independently verified signature against threshold c2. Non-repudiation guaranteed.
+                            Charlie independently verified signature against threshold c2. Repudiation is now unlikely, within the statistical bound.
                         </div>
                         """,
                         unsafe_allow_html=True,

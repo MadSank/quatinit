@@ -679,7 +679,7 @@ ATTACK_CATALOGUE: List[Dict[str, Any]] = [
         "rejection_code": "QDS_SWAP_TEST_THRESHOLD_EXCEEDED",
         "typical_mismatch": "48.0% - 52.0%",
         "threat_level": "CRITICAL",
-        "why_it_fails": "Gottesman-Chuang QOWF guarantees that random candidate keys have near-zero inner product with Alice's true key, yielding ~50% SWAP failure rate >> c1.",
+        "why_it_fails": "Gottesman-Chuang fingerprints give random candidate keys a near-zero inner product, on average, with Alice's true key, yielding ~50% SWAP failure rate >> c1.",
         "test_reference": "tests/test_forgery.py",
     },
     {
@@ -835,7 +835,7 @@ ATTACK_CATALOGUE: List[Dict[str, Any]] = [
         "target_component": "Transferability & Non-Repudiation Gap",
         "applicable": True,
         "detection_method": "Calibrated Dual Threshold Gap (c1 = 0.05, c2 = 0.20)",
-        "system_response": "Dispute Prevention: Measured binomial gap guarantees non-repudiation.",
+        "system_response": "Dispute Prevention: Measured binomial gap makes repudiation unlikely.",
         "defense_status": "PREVENTED",
         "detection_layer": "QDS_VERIFICATION",
         "rejection_code": "ACCEPTED",

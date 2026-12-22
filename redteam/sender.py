@@ -2,16 +2,16 @@
 Blue-team sender CLI: send real messages through a protocol version over an
 honest (passively tapped) network.
 
-    python -m redteam.sender --version v1 --msg "hello" --msg "world" --name run1
-    python -m redteam.sender --version v1 --file my_messages.txt --name run2
+    python -m redteam.sender --version v3 --msg "hello" --msg "world" --name run1
+    python -m redteam.sender --version v3 --file my_messages.txt --name run2
 
 Writes
   redteam/captures/<name>.wire.json     what an eavesdropper recorded (public)
   redteam/secrets/<name>.truth.json     ground truth: sent + accepted (secret)
 and prints a delivery report (latency, QKD stats, failures).
 
-Add --noise to simulate a worse fibre (QBER stress), --pulses to change the
-QKD block size.
+Add --noise or --loss to simulate a worse fibre. For v3, --suite picks the
+algorithms and --qkd sets the photon-key policy.
 """
 
 from __future__ import annotations
@@ -28,11 +28,14 @@ sys.path.insert(0, str(ROOT.parent))
 
 from src.qsc import channel  # noqa: E402
 from src.qsc.channel import VERSIONS, run_session  # noqa: E402
+from src.qsc.v3 import HYBRID_768, SUITES, Policy  # noqa: E402
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v1", choices=list(VERSIONS))
+    ap.add_argument("--version", default="v3", choices=list(VERSIONS))
+    ap.add_argument("--suite", default=HYBRID_768.name, choices=list(SUITES), help="v3 only")
+    ap.add_argument("--qkd", default="preferred", choices=["required", "preferred", "off"], help="v3 only")
     ap.add_argument("--msg", action="append", default=[])
     ap.add_argument("--file")
     ap.add_argument("--name", default=None)
@@ -46,15 +49,20 @@ def main():
     if not msgs:
         ap.error("no messages")
 
+    def worse(fib):
+        return replace(fib, misalignment=a.noise if a.noise is not None else fib.misalignment,
+                       transmittance=a.loss if a.loss is not None else fib.transmittance)
+
+    policy = None
     cfg = VERSIONS[a.version]
-    if cfg is not None and cfg.qkd is not None and (a.noise is not None or a.loss is not None):
-        fib = cfg.qkd.fibre
-        fib = replace(fib, misalignment=a.noise if a.noise is not None else fib.misalignment,
-                      transmittance=a.loss if a.loss is not None else fib.transmittance)
-        channel.VERSIONS[a.version] = replace(cfg, qkd=replace(cfg.qkd, fibre=fib))
+    if a.version == "v3":
+        policy = Policy(suite=SUITES[a.suite], qkd=a.qkd)
+        policy.qkd_config = replace(policy.qkd_config, fibre=worse(policy.qkd_config.fibre))
+    elif cfg is not None and cfg.qkd is not None and (a.noise is not None or a.loss is not None):
+        channel.VERSIONS[a.version] = replace(cfg, qkd=replace(cfg.qkd, fibre=worse(cfg.qkd.fibre)))
 
     t0 = time.time()
-    rep = run_session(a.version, msgs)
+    rep = run_session(a.version, msgs, v3_policy=policy)
     dt = time.time() - t0
     name = a.name or f"{a.version}_{int(t0)}"
     (ROOT / "captures").mkdir(exist_ok=True)

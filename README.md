@@ -64,7 +64,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 
 ## Tests
 
-223 tests run on every push. The post-quantum ones ([tests/test_pqc.py](tests/test_pqc.py)) cover FIPS 203/204 sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
+226 tests run on every push. The post-quantum ones ([tests/test_pqc.py](tests/test_pqc.py)) cover FIPS 203/204 sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 

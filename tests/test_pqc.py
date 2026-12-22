@@ -111,6 +111,34 @@ def test_identity_key_must_match_suite():
         Party("A", a, b.public_key(), PURE_1024)
 
 
+def _established(suite):
+    a, b = suite.sig_private.generate(), suite.sig_private.generate()
+    alice, bob = Party("A", a, b.public_key(), suite), Party("B", b, a.public_key(), suite)
+    bob.on_finish(alice.on_reply(bob.on_hello(alice.hello())))
+    alice.mix_qkd(None)
+    bob.mix_qkd(None)
+    return alice, bob
+
+
+@pytest.mark.parametrize("suite", SUITES.values(), ids=SUITES)
+def test_no_handshake_secret_outlives_the_handshake(suite):
+    """The handshake secret used to stay in memory, and from it the first traffic
+    key (so every earlier message) could be rebuilt."""
+    for party in _established(suite):
+        for name in ("hs", "master", "fin_a", "fin_b", "dk", "x"):
+            assert getattr(party, name) is None, name
+
+
+def test_used_message_keys_are_gone():
+    alice, bob = _established(HYBRID_768)
+    first = alice.tx.chain
+    for i in range(3):
+        assert bob.open(alice.seal(f"m{i}")) == f"m{i}"
+    for party in (alice, bob):
+        held = [v for d in (party.tx, party.rx) for v in (d.chain, *d.skipped.values())]
+        assert first not in held
+
+
 # ---- interoperability with the OpenSSL command line -----------------------------
 
 def _openssl():

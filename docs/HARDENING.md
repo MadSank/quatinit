@@ -81,7 +81,7 @@ Found by reading the design after v2 shipped. Fixed items have tests in
 - **Two independent parties.** `Party` objects hold only their own secrets; only JSON payloads cross the wire.
 - **Three-message hybrid handshake**, after TLS 1.3 and hybrid post-quantum key exchange: X25519 plus ML-KEM-768 shares, a running SHA3 transcript hash, one ML-DSA-65 signature and one Finished MAC per side, with both identities inside the transcript. The session id is derived from the transcript, so neither side chooses it.
 - **QKD as a policy.** BB84 runs after the handshake. Its classical messages are authenticated with per-direction MAC keys from the handshake, and its key is mixed into the master secret. `required` aborts without it; `preferred` (the default) continues post-quantum only and reports that; `off` skips it.
-- **Record layer.** Separate keys, IVs and ratchets for each direction; nonce = IV xor sequence number; a skip window of 64; padding to 64 bytes; replay rejection; state committed only after a record verifies. The master secret is wiped once traffic keys exist.
+- **Record layer.** Separate keys, IVs and ratchets for each direction; nonce = IV xor sequence number; a skip window of 64; padding to 64 bytes; replay rejection; state committed only after a record verifies. The master secret is dropped once traffic keys exist (round 7 extends this to every handshake secret).
 - **No `assert` for security checks** (round 4): Python's `-O` flag strips them.
 
 ### Comparison (5 honest sessions each, 3 messages)
@@ -121,3 +121,13 @@ some of the time. All are fixed; the suite passed five consecutive runs (206 tes
 | v3's algorithms were hard-coded, so moving to other parameter sets meant editing the handshake | Named suites (`x25519mlkem768-mldsa65`, `mlkem1024-mldsa87`), pinned by both sides and bound into the hello, the signed transcript and the handshake key labels | `test_every_suite_delivers_both_ways`, `test_identity_key_must_match_suite` |
 | Agility usually brings downgrade risk | No negotiation: a hello naming any other suite aborts | `test_suite_cannot_be_changed_in_transit`, `test_peers_with_different_suites_refuse_to_talk` |
 | Nothing checked the FIPS 203/204 behaviour the protocol depends on | Tests for sizes, implicit rejection, the encapsulation-key modulus check, and two-way interop with the OpenSSL command line | `tests/test_pqc.py` |
+
+## Round 7: forward secrecy within a session
+
+| Finding | Fix | Test |
+|---|---|---|
+| v3 dropped the master secret but kept the handshake secret (and Alice her ephemeral private keys). With QKD off, anyone who stole a party's state later could rebuild the first traffic key and read every earlier message, which defeats the ratchet | All handshake secrets are dropped as soon as traffic keys exist | `test_no_handshake_secret_outlives_the_handshake`, `test_used_message_keys_are_gone` |
+| The sender ignored `--noise` and `--loss` for v3 without saying so | They now apply; `--suite` and `--qkd` were added, and v3 is the default | checked by running it |
+| The console said the thresholds "guarantee" non-repudiation; the bound is statistical | Reworded | |
+
+Keys for messages still missing are kept, by design, until they arrive or fall out of the 64-message window.
