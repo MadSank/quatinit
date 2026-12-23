@@ -20,7 +20,7 @@ import sys
 import threading
 
 from src.qsc.bb84 import ProtocolAbort
-from src.qsc.net import (Closed, apply_rotation, create_identity, fingerprint, handshake, load_private, load_public,
+from src.qsc.net import (Closed, accept, apply_rotation, create_identity, fingerprint, handshake, load_private, load_public,
                          make_rotation, suite_of)
 from src.qsc.v3 import HYBRID_768, SUITES
 
@@ -136,13 +136,8 @@ def main(argv=None) -> int:
     else:
         with socket.create_server((a.host, a.port)) as server:
             print(f"listening on {a.host}:{server.getsockname()[1]}", flush=True)
-            while True:                 # a stranger or a failed attempt must not stop the listener
-                sock, addr = server.accept()
-                try:
-                    channel = handshake(sock, "B", key, peer)
-                    break
-                except ProtocolAbort as e:
-                    print(f"refused {addr[0]}: {e.reason}", file=sys.stderr, flush=True)
+            channel = accept(server, key, peer, lambda address, reason: print(
+                f"refused {address}: {reason}", file=sys.stderr, flush=True))
     print(f"connected to {fingerprint(peer)}  ({channel.handshake_bytes:,} byte handshake)", flush=True)
     return _chat(channel, a.msg)
 

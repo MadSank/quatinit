@@ -34,6 +34,7 @@ WIRE_VERSION = 3
 MAX_TEXT = 60_000                       # bytes in one message
 MAX_FRAME = MAX_TEXT + 256
 HANDSHAKE_SECONDS = 10.0
+MAX_PENDING = 32                        # unfinished handshakes a listener will carry
 
 
 # ---- encoding ----------------------------------------------------------------
@@ -234,6 +235,55 @@ def handshake(sock: socket.socket, role: str, identity, peer, seconds: float = H
     frames.deadline = None
     sock.settimeout(None)
     return Channel(frames, party)
+
+
+def accept(server: socket.socket, identity, peer, refused=lambda address, reason: None,
+           seconds: float = HANDSHAKE_SECONDS, limit: int = MAX_PENDING) -> Channel:
+    """Wait for the pinned peer. Handshakes run side by side, so a stranger who
+    connects and says nothing does not keep the peer waiting. Beyond `limit`
+    unfinished ones, new connections are closed at once."""
+    lock, pending, won = threading.Lock(), set(), []
+
+    def attempt(sock, address):
+        try:
+            channel = handshake(sock, "B", identity, peer, seconds)
+        except ProtocolAbort as e:
+            with lock:
+                pending.discard(sock)
+                over = bool(won)
+            if not over:
+                refused(address, e.reason)
+            return
+        with lock:
+            pending.discard(sock)
+            if won:                     # the peer connected twice; keep the first
+                channel.close()
+            else:
+                won.append(channel)
+
+    server.settimeout(0.05)
+    while True:
+        with lock:
+            if won:
+                for sock in pending:    # wakes its thread, which then closes it
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                return won[0]
+        try:
+            sock, address = server.accept()
+        except TimeoutError:
+            continue
+        with lock:
+            full = len(pending) >= limit
+            if not full:
+                pending.add(sock)
+        if full:
+            sock.close()
+            refused(address[0], "too many unfinished connections")
+        else:
+            threading.Thread(target=attempt, args=(sock, address[0]), daemon=True).start()
 
 
 # ---- identity keys -----------------------------------------------------------

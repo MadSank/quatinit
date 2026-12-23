@@ -134,6 +134,50 @@ def test_silent_peer_times_out():
     assert "too long" in abort.reason and took < 3
 
 
+def _listen(server, key, peer, **options):
+    got, refused = [], []
+    t = threading.Thread(target=lambda: got.append(net.accept(server, key, peer, lambda *r: refused.append(r), **options)))
+    t.start()
+    return t, got, refused
+
+
+def test_silent_strangers_do_not_block_the_peer():
+    a, b = _pair()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        t, got, _ = _listen(server, b, a.public_key(), seconds=30)
+        strangers = [socket.create_connection(server.getsockname()) for _ in range(5)]
+        start = time.monotonic()
+        alice = net.handshake(socket.create_connection(server.getsockname()), "A", a, b.public_key())
+        t.join(10)
+        assert time.monotonic() - start < 5         # far less than their 30 seconds
+        alice.send("hi")
+        assert got[0].receive() == "hi"
+        for s in strangers:
+            s.settimeout(5)
+            try:
+                assert s.recv(1) == b""             # let go once the peer is in
+            except ConnectionError:
+                pass
+            s.close()
+        alice.close()
+        got[0].close()
+
+
+def test_unfinished_handshakes_are_capped():
+    a, b = _pair()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        t, got, refused = _listen(server, b, a.public_key(), seconds=1, limit=2)
+        strangers = [socket.create_connection(server.getsockname()) for _ in range(5)]
+        time.sleep(0.4)
+        assert [r for _, r in refused] == ["too many unfinished connections"] * 3
+        time.sleep(1.2)                             # the two held slots time out and free up
+        alice = net.handshake(socket.create_connection(server.getsockname()), "A", a, b.public_key())
+        t.join(10)
+        assert got and len(refused) == 5
+        for s in (*strangers, alice, got[0]):
+            s.close()
+
+
 def test_slow_drip_cannot_extend_the_deadline():
     a, b = _pair()
     ours, theirs = socket.socketpair()

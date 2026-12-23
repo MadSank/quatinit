@@ -102,7 +102,7 @@ Each version fixed what review found wrong with the last. All findings, fixes an
 
 ## Tests
 
-264 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
+266 tests run on every push. They include 200 of NIST's own [ACVP vectors](tests/test_nist_vectors.py) for ML-KEM and ML-DSA: key generation, public-key checks, decapsulation (through the OpenSSL command line) and signature verification. [tests/test_pqc.py](tests/test_pqc.py) covers sizes, ML-KEM implicit rejection and public-key validation, suite pinning, and two-way interoperability with the OpenSSL command line.
 
 ## Quick start
 
@@ -142,7 +142,7 @@ src/, docs/qds/ earlier research: Gottesman-Chuang quantum digital signatures on
 - Research prototype. The handshake design is checked in a symbolic model, but the code is not verified, audited or FIPS validated; use TLS 1.3 with `X25519MLKEM768` for real systems.
 - All quantum parts are simulated in Python and Qiskit Aer, and BB84 post-processing runs as one function for both parties.
 - Identity keys are pinned files, with no certificates and no revocation. Rotation trusts the old key, so if that key is stolen, exchange fingerprints again instead.
-- The TCP listener takes one conversation at a time, and does a KEM and a signature for anyone who names the right identities, so it is not built to resist denial of service.
+- The TCP listener is for one conversation. Silent strangers do not hold up the peer, but it limits unfinished connections to 32 without telling addresses apart, and does a KEM and a signature for anyone who names the right identities, so a determined flood can still keep the peer out.
 - Identity fingerprints cross the network in the clear, so an observer can tell which two identities are talking.
 - The ratchet protects earlier messages if keys are stolen, not later ones; start a new session to recover.
 - Private key files are readable only by their owner on Linux and macOS. On Windows they inherit the folder's permissions, so use `keygen --passphrase`.

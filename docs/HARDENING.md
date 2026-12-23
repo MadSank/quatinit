@@ -149,3 +149,9 @@ Keys for messages still missing are kept, by design, until they arrive or fall o
 | A shortened list of BB84 sample bits made the measured error rate look lower. v2 and v3 authenticate that message; v1 does not | The list must be complete | `test_short_sample_reveal_is_refused` |
 
 CI now also runs a linter with security rules and fails if the handshake and transport drop below 85% test coverage.
+
+## Round 10: strangers at the listener
+
+| Finding | Fix | Test |
+|---|---|---|
+| Handshakes ran one after another, so anyone who connected and said nothing kept the real peer out for ten seconds at a time | Handshakes run side by side, at most 32 unfinished, and all others are dropped once the peer is in | `test_silent_strangers_do_not_block_the_peer`, `test_unfinished_handshakes_are_capped` |
